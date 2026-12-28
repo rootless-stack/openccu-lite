@@ -12,8 +12,10 @@ if [ "$image" != "openccu-lite" ]; then
     exit 1
 fi
 
+RUNTIME="${CONTAINER_RUNTIME:-podman}"
+
 run_check() {
-    podman run --rm --entrypoint "" --security-opt label=disable "$@"
+    "$RUNTIME" run --rm --entrypoint "" --security-opt label=disable "$@"
 }
 
 # 1. Verify container user UID/GID matches Quadlet UserNS=keep-id:uid=1000,gid=1000
@@ -76,6 +78,8 @@ run_check "$ref" sh -eu -c '
         /etc/occulite/catalog.json \
         /etc/hmipserver.default \
         /etc/config_templates/rfd.conf \
+        /etc/config_templates/multimacd.conf \
+        /etc/config_templates/InterfacesList.xml \
         /etc/config_templates/log4j2.xml \
         /etc/config_templates/crRFD.conf \
         /usr/share/openccu-lite/licenses/HMSL2.txt; do
@@ -116,9 +120,9 @@ run_check \
     --read-only \
     --cap-drop=ALL \
     --security-opt no-new-privileges \
-    --tmpfs /usr/local:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0755,size=32m \
-    --tmpfs /run/occulite:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0755,size=16m \
-    --tmpfs /var:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0755,size=32m \
+    --tmpfs /usr/local:rw,noexec,nosuid,nodev,mode=1777,size=32m \
+    --tmpfs /run/occulite:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    --tmpfs /var:rw,noexec,nosuid,nodev,mode=1777,size=32m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
     "$ref" sh -eu -c '
     mkdir -p /usr/local/etc/config/crRFD /usr/local/etc/occulite

@@ -104,6 +104,8 @@ RUN git init -q /src/openccu-lite && \
       /out/overlay/etc/hmipserver.default && \
     cp /src/openccu-lite/buildroot-external/overlay/lite/etc/config_templates/rfd.conf \
       /src/openccu-lite/buildroot-external/overlay/lite/etc/config_templates/log4j2.xml \
+      /src/openccu-lite/buildroot-external/overlay/base/etc/config_templates/InterfacesList.xml \
+      /src/openccu-lite/buildroot-external/overlay/RFD/etc/config_templates/multimacd.conf \
       /out/overlay/etc/config_templates/ && \
     cp /src/openccu-lite/buildroot-external/overlay/lite/opt/HMServer/pages/Group*.ftl \
       /out/overlay/opt/HMServer/pages/ && \
@@ -254,9 +256,10 @@ RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
       /usr/libexec/openccu-lite/run-hmipserver.sh \
       /usr/libexec/openccu-lite/run-hs485d.sh \
       /usr/libexec/openccu-lite/run-hmlangw.sh \
-      /usr/libexec/openccu-lite/run-occulited.sh
+      /usr/libexec/openccu-lite/run-occulited.sh && \
+    chown -R openccu:openccu /usr/local /run/occulite /var/etc /var/status
 
 USER 1000:1000
-WORKDIR /usr/local/etc/occulite
+WORKDIR /tmp
 STOPSIGNAL SIGTERM
 CMD ["/usr/libexec/openccu-lite/run-occulited.sh"]
