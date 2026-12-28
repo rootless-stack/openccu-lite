@@ -26,6 +26,8 @@ Daemons not required by your connected hardware are skipped automatically (`Cond
 
 Local radio modules (GPIO header, `HB-RF-USB(-2)`, `HmIP-RFUSB`, `HB-RF-ETH`) require host kernel drivers from [piVCCU](https://github.com/alexreinert/piVCCU) (`generic_raw_uart`, `eq3_char_loop`, and board-specific UART/USB/ETH drivers). LAN-gateway-only setups (`HM-LGW`, `HMW-LGW`, `HmIP-HAP`, `HmIPW-DRAP`) and `HM-CFG-USB-2` do not need DKMS modules.
 
+> **Experimental driverless HmIP (`bmcond`, no host DKMS):** On hosts where DKMS kernel modules cannot be installed (e.g. NAS or immutable Linux), an optional drop-in ([openccu-hmipserver-bmcond.conf.example](quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example)) and Compose override ([compose.bmcond.example.yml](compose.bmcond.example.yml)) run `bmcond` in-container for **HmIP-only** `HB-RF-ETH` or `HmIP-RFUSB` setups. See [docs/radio-modules.md](docs/radio-modules.md#experimental-driverless-hmip-via-bmcond-no-host-dkms) for details and limitations.
+
 See [docs/radio-modules.md](docs/radio-modules.md) for the complete hardware matrix (GPIO, USB sticks, `HB-RF-USB`, `HB-RF-ETH`, and LAN gateways).
 
 ### 1. Install piVCCU kernel modules (Debian / Ubuntu / Raspberry Pi OS)
