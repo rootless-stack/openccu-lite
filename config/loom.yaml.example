@@ -1,0 +1,29 @@
+# Minimal bootstrap configuration for optional openccu-loom.
+# Copy to ~/config/loom/config.yaml (as openccu-svc) when using
+# quadlet/optional/openccu-loom.container.
+#
+# Everything operational (openccu-lite central, API tokens, MQTT, Matter,
+# auth) is configured through the Config UI at http://<host>:8119 and stored
+# in ~/loom-data/openccu-loom.db (encrypted with ~/loom-data/secret.key).
+# Back up ~/loom-data/secret.key together with ~/loom-data/openccu-loom.db.
+
+data_dir: /app/var
+
+logging:
+  level: info
+  format: json
+
+north:
+  rest:
+    # Listens on all interfaces so Home Assistant and browsers on your LAN
+    # can reach the Config UI and REST/WebSocket API. Restrict to
+    # "127.0.0.1:8119" if you place a reverse proxy in front of Loom.
+    listen: ":8119"
+    # Set when serving the Config UI behind a reverse proxy:
+    # public_url: "https://loom.home.arpa"
+
+bootstrap:
+  allow_first_run_setup: true
+
+# Disable .env auto-loading (secrets are stored encrypted in SQLite).
+env_file: "-"

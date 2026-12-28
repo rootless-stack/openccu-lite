@@ -97,10 +97,10 @@ Use this path when replacing a rootful OpenCCU container on the same host and pr
 
 ### Home Assistant (`homematicip_local`)
 
-`homematicip_local`'s direct CCU backend relies on ReGaHSS JSON-RPC, which `openccu-lite` does not provide. Connect through **[OpenCCU-Loom](https://github.com/SukramJ/openccu-loom)**:
+`homematicip_local`'s direct CCU backend relies on ReGaHSS JSON-RPC, which `openccu-lite` does not provide. Connect through **[OpenCCU-Loom](https://github.com/SukramJ/openccu-loom)** using the bundled optional Quadlet (`quadlet/optional/openccu-loom.container`) — see **[docs/home-assistant.md](home-assistant.md)** for the full step-by-step walkthrough:
 
-1. Deploy `openccu-loom` and pair it with `occulited`.
-2. In Home Assistant, switch `homematicip_local` to the **OpenCCU-Loom daemon** backend.
+1. Deploy `openccu-loom` and pair it with `occulited` (on `127.0.0.1:8183`).
+2. In Home Assistant, switch `homematicip_local` to the **OpenCCU-Loom** backend pointing at `<openccu-host>:8119`.
 3. **Existing entry workaround:** Some `homematicip_local` versions retain legacy `username`/`password` keys when switching an existing config entry and abort with `box_token is the only credential behind the box`. Stop Home Assistant Core, back up `.storage/core.config_entries`, remove the stale `username` and `password` keys from the `homematicip_local` entry, and restart Home Assistant.
 
 ### Node-RED (`node-red-contrib-ccu`)

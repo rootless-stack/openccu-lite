@@ -1,0 +1,34 @@
+# Copy to ~/config/caddy/Caddyfile (as openccu-svc) when using
+# quadlet/optional/openccu-caddy.container.
+#
+# Reload after edits without restarting the container:
+#   podman kill --signal USR1 openccu-caddy
+
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+}
+
+# Plain HTTP on port 80 -> occulited on loopback.
+# flush_interval -1 keeps long-lived lite-rpc event streams unbuffered.
+:80 {
+	reverse_proxy 127.0.0.1:8183 {
+		flush_interval -1
+	}
+}
+
+# Optional: self-signed HTTPS on port 443.
+# Uncomment and replace with your host's LAN DNS name and/or IP address so
+# Caddy issues a local certificate with matching SANs (stored in ~/caddy-data).
+# https://ccu.home.arpa, https://192.0.2.10 {
+# 	tls internal
+# 	reverse_proxy 127.0.0.1:8183 {
+# 		flush_interval -1
+# 	}
+# }
+
+# Loopback-only liveness endpoint used by openccu-caddy.container's HealthCmd.
+http://127.0.0.1:8188 {
+	respond /healthz "ok" 200
+}

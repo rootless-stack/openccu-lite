@@ -121,15 +121,19 @@ docker compose ps
 
 ### Step 3 — Put a Reverse Proxy in Front & Log In
 
-`occulited` binds strictly to `127.0.0.1:8183`. Expose it over HTTPS through your reverse proxy (Caddy, Nginx, or Traefik), ensuring long-lived event streams (`lite-rpc`) are not buffered. Example Caddyfile:
+`occulited` binds strictly to `127.0.0.1:8183`. Either use the bundled optional Caddy Quadlet ([quadlet/optional/openccu-caddy.container](quadlet/optional/openccu-caddy.container) — binds `:80` and optionally self-signed `:443`, see [docs/home-assistant.md](docs/home-assistant.md#part-1--optional-caddy-reverse-proxy-openccu-caddy)), or expose it over HTTPS through your existing reverse proxy (Caddy, Nginx, or Traefik), ensuring long-lived event streams (`lite-rpc`) are not buffered. Example Caddyfile for an external Caddy:
 
 ```caddyfile
 ccu.home.example {
-    reverse_proxy 127.0.0.1:8183
+    reverse_proxy 127.0.0.1:8183 {
+        flush_interval -1
+    }
 }
 ```
 
-Open `https://ccu.home.example` in your browser to create the administrator account and accept the HMSL 2.0 license prompt. *(Tip: add your proxy's IP to `auth.trusted_proxies` in `data/etc/occulite/occulited.json` so login rate-limiting sees real client IPs.)*
+Open `http://<host>` or `https://ccu.home.example` in your browser to create the administrator account and accept the HMSL 2.0 license prompt. *(Tip: add your proxy's IP to `auth.trusted_proxies` in `data/etc/occulite/occulited.json` so login rate-limiting sees real client IPs.)*
+
+Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) to deploy the optional [openccu-loom](quadlet/optional/openccu-loom.container) Quadlet and connect **Homematic(IP) Local for OpenCCU**.
 
 ---
 
@@ -157,6 +161,7 @@ Open `https://ccu.home.example` in your browser to create the administrator acco
 
 | Guide | Contents |
 | --- | --- |
+| **[docs/home-assistant.md](docs/home-assistant.md)** | Optional Caddy reverse proxy (`:80` / self-signed `:443`), optional `openccu-loom` Quadlet, pairing with `occulited`, and Home Assistant (`Homematic(IP) Local`) setup |
 | **[docs/radio-modules.md](docs/radio-modules.md)** | Hardware support matrix, multiple radio modules, `HM-CFG-USB-2`, `HB-RF-ETH`, LAN gateways, `hmlangw` mode, and experimental driverless `bmcond` mode |
 | **[docs/host-setup.md](docs/host-setup.md)** | Raspberry Pi GPIO UART configuration, UEFI Secure Boot (MOK), non-APT distributions, and Sigstore / Rekor signature enforcement |
 | **[docs/migration.md](docs/migration.md)** | Migrating from OpenCCU / RaspberryMatic / CCU3 (`.sbk` import or volume copy), HmIP adapter exchange, Home Assistant (`OpenCCU-Loom`), Node-RED, ioBroker, and rollback |

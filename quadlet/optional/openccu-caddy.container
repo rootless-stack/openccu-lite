@@ -1,0 +1,67 @@
+# Optional reverse proxy for openccu-lite (occulited on 127.0.0.1:8183).
+# Binds :80 (and optionally self-signed :443 via `tls internal` in Caddyfile).
+#
+# Prerequisites:
+#   1. As root: install host/sysctl.d/90-openccu-unprivileged-ports.conf and
+#      run `sysctl --system` (required for rootless Network=host binds < 1024).
+#   2. As openccu-svc:
+#        mkdir -p ~/config/caddy ~/caddy-data
+#        cp /opt/rootless-stack/openccu-lite/config/Caddyfile.example ~/config/caddy/Caddyfile
+#        cp /opt/rootless-stack/openccu-lite/quadlet/optional/openccu-caddy.container \
+#           ~/.config/containers/systemd/
+#        systemctl --user daemon-reload && systemctl --user restart openccu.service
+#
+# Reload Caddyfile without restarting the container:
+#   podman kill --signal USR1 openccu-caddy
+
+[Unit]
+Description=openccu-lite: optional Caddy reverse proxy
+PartOf=openccu.service
+Before=openccu.service
+After=network-online.target openccu-occulited.service
+Wants=network-online.target openccu-occulited.service
+
+[Container]
+Image=docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+ContainerName=openccu-caddy
+Network=host
+User=1000
+Group=1000
+UserNS=keep-id:uid=1000,gid=1000
+DropCapability=ALL
+# Stock caddy:2-alpine carries cap_net_bind_service+ep on /usr/bin/caddy;
+# execve requires it in the bounding set. Host port 80/443 binding under
+# Network=host is governed by net.ipv4.ip_unprivileged_port_start <= 80.
+AddCapability=NET_BIND_SERVICE
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+EnvironmentFile=%h/config/env
+# Mount the directory (not the single file) so SIGUSR1 reloads see replaced files.
+Volume=%h/config/caddy:/etc/caddy:ro,z
+# Persistent storage for optional `tls internal` local CA and leaf certificates.
+Volume=%h/caddy-data:/data:z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=16m
+HealthCmd=["wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8188/healthz"]
+HealthStartupCmd=["wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8188/healthz"]
+HealthStartupInterval=3s
+HealthStartupSuccess=1
+HealthStartupRetries=0
+HealthStartupTimeout=5s
+HealthInterval=60s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=15s
+Notify=healthy
+HealthOnFailure=kill
+StopTimeout=15
+
+[Service]
+MemoryMax=128M
+Restart=always
+RestartSec=3
+TimeoutStartSec=60
+TimeoutStopSec=30
+
+[Install]
+WantedBy=openccu.service
