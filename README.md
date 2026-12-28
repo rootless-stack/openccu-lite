@@ -1,6 +1,6 @@
 # rootless-stack / openccu-lite
 
-**Needs:** [base](https://github.com/rootless-stack/base) (for Quadlets), host radio kernel modules (`pivccu-modules-dkms`) when using local GPIO/USB/`HB-RF-ETH` radio hardware.
+**Needs:** host radio kernel modules (`pivccu-modules-dkms`) when using local GPIO/USB/`HB-RF-ETH` radio hardware. [rootless-stack/base](https://github.com/rootless-stack/base) is **optional** (only its seccomp profile and optional Sigstore verification files are used by Quadlets; Docker Compose is completely standalone).
 
 Rootless, multi-architecture (`linux/amd64` and `linux/arm64`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a Homematic / Homematic IP CCU without ReGaHSS, running strictly unprivileged with `DropCapability=ALL`, `NoNewPrivileges=true`, read-only root filesystems, and no `--privileged` container or `/sbin/init`.
 
@@ -91,7 +91,20 @@ systemctl restart "user@$(id -u openccu-svc).service" || true
 
 ## Setup: Rootless Podman Quadlets (Recommended)
 
-Complete the [base](https://github.com/rootless-stack/base) host setup first (seccomp profile at `/etc/containers/seccomp/rootless-stack.json`), then switch to `openccu-svc`:
+The shipped Quadlets reference `/etc/containers/seccomp/rootless-stack.json` from [rootless-stack/base](https://github.com/rootless-stack/base/blob/main/seccomp/rootless-stack.json). Install it once as `root` (either from a local `rootless-stack/base` clone or directly):
+
+```sh
+# Option A: from a rootless-stack/base clone
+# install -D -m 0644 /opt/rootless-stack/base/seccomp/rootless-stack.json \
+#   /etc/containers/seccomp/rootless-stack.json
+
+# Option B: standalone download (without cloning rootless-stack/base)
+install -d -m 0755 /etc/containers/seccomp
+curl -fsSL https://raw.githubusercontent.com/rootless-stack/base/main/seccomp/rootless-stack.json \
+  -o /etc/containers/seccomp/rootless-stack.json
+```
+
+Then switch to `openccu-svc`:
 
 ```sh
 sudo -u openccu-svc -H -s
@@ -99,21 +112,36 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 cd ~ && umask 077
 R=/opt/rootless-stack
 
-mkdir -p config data .config/containers/systemd .config/systemd/user .config/containers/registries.d
+mkdir -p config data .config/containers/systemd .config/systemd/user
 cp "$R/openccu-lite/config/env.example" config/env   # edit TZ if needed
 cp "$R/openccu-lite/quadlet/"* .config/containers/systemd/
 cp "$R/openccu-lite/systemd/"* .config/systemd/user/
-
-# Enforce Sigstore + Rekor signature verification for ghcr.io/rootless-stack/
-cp "$R/base/containers/policy.json" .config/containers/
-cp "$R/base/containers/registries.d/"* .config/containers/registries.d/
 
 systemctl --user daemon-reload
 systemctl --user enable --now openccu.service
 systemctl --user status 'openccu*'
 ```
 
-Optional automatic signed image updates:
+### Optional: Sigstore / Rekor image signature verification & auto-updates
+
+Images under `ghcr.io/rootless-stack/` are signed with both keyless OIDC and the org key and logged in Rekor. To make Podman enforce signatures on every pull and auto-update (see [rootless-stack/base: Signed images and automatic updates](https://github.com/rootless-stack/base#signed-images-and-automatic-updates)), copy [policy.json](https://github.com/rootless-stack/base/blob/main/containers/policy.json) and [registries.d/rootless-stack.yaml](https://github.com/rootless-stack/base/blob/main/containers/registries.d/rootless-stack.yaml) (referencing [cosign.pub](https://github.com/rootless-stack/base/blob/main/sigstore/cosign.pub) and [rekor.pub](https://github.com/rootless-stack/base/blob/main/sigstore/rekor.pub)) as `openccu-svc`:
+
+```sh
+mkdir -p ~/.config/containers/registries.d
+cp /opt/rootless-stack/base/containers/policy.json ~/.config/containers/
+cp /opt/rootless-stack/base/containers/registries.d/* ~/.config/containers/registries.d/
+```
+
+Or verify an image manually with `cosign`:
+
+```sh
+cosign verify ghcr.io/rootless-stack/openccu-lite:3.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/rootless-stack/.github/.github/workflows/promote-image.yml@refs/heads/main \
+  --certificate-github-workflow-repository rootless-stack/openccu-lite
+```
+
+Optional automatic updates:
 
 ```sh
 systemctl --user enable --now podman-auto-update.timer
