@@ -104,7 +104,11 @@ run_check "$ref" sh -eu -c '
         fi
     done
 
-    printf "load /lib/tclrpc.so\nload /lib/tclrega.so\npackage require HomeMatic\n" | /bin/tclsh
+    /bin/tclsh /dev/stdin <<EOF
+load /lib/tclrpc.so
+load /lib/tclrega.so
+package require HomeMatic
+EOF
 '
 
 # 3. Radioless end-to-end smoke test under read-only + DropCapability=ALL
@@ -112,9 +116,9 @@ run_check \
     --read-only \
     --cap-drop=ALL \
     --security-opt no-new-privileges \
-    --tmpfs /usr/local:rw,noexec,nosuid,nodev,mode=0755,size=32m \
-    --tmpfs /run/occulite:rw,noexec,nosuid,nodev,mode=0755,size=16m \
-    --tmpfs /var:rw,noexec,nosuid,nodev,mode=0755,size=32m \
+    --tmpfs /usr/local:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0755,size=32m \
+    --tmpfs /run/occulite:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0755,size=16m \
+    --tmpfs /var:rw,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0755,size=32m \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
     "$ref" sh -eu -c '
     mkdir -p /usr/local/etc/config/crRFD /usr/local/etc/occulite

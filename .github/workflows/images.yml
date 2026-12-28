@@ -79,7 +79,7 @@ jobs:
 
   promote:
     needs: [meta, build]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:

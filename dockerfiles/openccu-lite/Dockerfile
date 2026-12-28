@@ -212,7 +212,7 @@ COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
 COPY --from=native-builder /out/rootfs/bin/ /bin/
 COPY --from=native-builder /out/rootfs/lib/ /usr/lib/openccu-lite/
-COPY --from=native-builder /out/rootfs/usr/lib/tcl8.2/homematic/ /usr/lib/tcl8.6/homematic/
+COPY --from=native-builder /out/rootfs/usr/lib/tcl8.2/homematic/ /usr/lib/tcltk/homematic/
 COPY --from=native-builder /out/rootfs/opt/HMServer/ /opt/HMServer/
 COPY --from=native-builder /out/rootfs/opt/HmIP/ /opt/HmIP/
 COPY --from=native-builder /out/rootfs/firmware/ /firmware/
@@ -238,6 +238,8 @@ COPY run-hmlangw.sh /usr/libexec/openccu-lite/run-hmlangw.sh
 COPY run-occulited.sh /usr/libexec/openccu-lite/run-occulited.sh
 
 RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
+    mkdir -p /usr/lib/tcl8.6 && \
+    ln -snf /usr/lib/tcltk/homematic /usr/lib/tcl8.6/homematic && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
     ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \
     ldconfig && \
