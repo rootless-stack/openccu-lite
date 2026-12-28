@@ -8,9 +8,9 @@
 # at build time so eQ-3 HMSL 2.0 binaries stay out of the repository.
 # Version ARG pins and submodule commits are verified by tests/check-pins.sh.
 
-ARG OCCULITED_VERSION=4f0a0cd4e773888adf77abb9df01ad04ee2f3b92
-ARG OPENCCU_BASE_VERSION=v3.0.2
-ARG LITE_VERSION=3.0.2
+ARG OCCULITED_VERSION=dabed7c19f974e782ccd3ceeb2732d5f0d426117
+ARG OPENCCU_BASE_VERSION=v3.0.3
+ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
 
 FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS occulited-builder
