@@ -7,7 +7,7 @@
 
 Rootless, multi-architecture (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a lean Homematic & Homematic IP central unit without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged` container.
 
-- **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy & Loom](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml)
+- **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy, Loom & Logic](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml)
 - **Supported protocols:** Homematic IP (`HmIP-RF`), Homematic IP Wired (`HmIPW-DRAP`), classic Homematic (`BidCoS-RF`), classic Homematic Wired (`HMW-LGW`), and heating groups (`VirtualDevices`)
 
 ### Container Images Built in This Repository
@@ -142,7 +142,7 @@ ccu.home.example {
 
 Open `http://<host>` or `https://ccu.home.example` in your browser to create the administrator account and accept the HMSL 2.0 license prompt. *(Tip: add your proxy's IP to `auth.trusted_proxies` in `data/etc/occulite/occulited.json` so login rate-limiting sees real client IPs.)*
 
-Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) to deploy the optional [openccu-loom](quadlet/optional/openccu-loom.container) Quadlet and connect **Homematic(IP) Local for OpenCCU**.
+Using **Home Assistant** or migrating CCU programs? See [docs/home-assistant.md](docs/home-assistant.md) to deploy the optional [openccu-loom](quadlet/optional/openccu-loom.container) and [openccu-logic](quadlet/optional/openccu-logic.container) Quadlets, and [docs/host-setup.md](docs/host-setup.md#host-firewall-configuration) for required host firewall ports.
 
 ---
 
@@ -172,7 +172,7 @@ Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) t
 
 | Guide | Contents |
 | --- | --- |
-| **[docs/home-assistant.md](docs/home-assistant.md)** | Optional Caddy reverse proxy (`:80` / self-signed `:443`), optional `openccu-loom` Quadlet, pairing with `occulited`, and Home Assistant (`Homematic(IP) Local`) setup |
+| **[docs/home-assistant.md](docs/home-assistant.md)** | Optional Caddy reverse proxy (`:80` / self-signed `:443`), optional `openccu-loom` and `openccu-logic` Quadlets, pairing with `occulited`, and Home Assistant (`Homematic(IP) Local`) setup |
 | **[docs/radio-modules.md](docs/radio-modules.md)** | Hardware support matrix, multiple radio modules, `HM-CFG-USB-2`, `HB-RF-ETH`, LAN gateways, `hmlangw` mode, and experimental driverless `bmcond` mode |
 | **[docs/host-setup.md](docs/host-setup.md)** | Host firewall ports (`ufw` / `nftables`), Raspberry Pi GPIO UART configuration, UEFI Secure Boot (MOK), non-APT distributions, and Sigstore / Rekor signature enforcement |
 | **[docs/migration.md](docs/migration.md)** | Migrating from OpenCCU / RaspberryMatic / CCU3 (`.sbk` import or volume copy), HmIP adapter exchange, Home Assistant (`OpenCCU-Loom`), Node-RED, ioBroker, and rollback |
