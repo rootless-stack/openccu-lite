@@ -1,0 +1,246 @@
+# Rootless multi-arch (amd64/arm64) openccu-lite image supporting all Homematic
+# radio families: HmIP-RF, HmIP-Wired, BidCoS-RF, BidCoS-Wired, VirtualDevices,
+# and optional BidCoS LAN-gateway mode (hmlangw).
+#
+# All third-party source fetches and builds run as an unprivileged build user.
+# Version ARG pins are verified against vendor/{openccu-lite,occulited} by
+# tests/check-pins.sh.
+
+ARG OCCULITED_VERSION=4f0a0cd4e773888adf77abb9df01ad04ee2f3b92
+ARG OPENCCU_LITE_COMMIT=adaa93a3d46c0941da119a7010ffd7b9880714b7
+ARG OPENCCU_BASE_VERSION=v3.0.2
+ARG PIVCCU_VERSION=v3.0.2
+ARG HMCFGUSB_VERSION=715728607ae77bebf3ac50fdbdb46639551995e4
+ARG LITE_VERSION=3.0.2
+ARG BASE_VERSION=3.89.16
+
+FROM docker.io/library/golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe AS occulited-builder
+
+ARG OCCULITED_VERSION
+
+# hadolint ignore=DL3018
+RUN addgroup -g 1001 build && \
+    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
+    apk add --no-cache git ca-certificates && \
+    install -d -o build -g build /src /out /out/tclrega /out/catalog
+
+USER build
+WORKDIR /src
+RUN git init -q . && \
+    git remote add origin https://git.openccu-lite.de/openccu-lite/occulited.git && \
+    git fetch --depth 1 origin "${OCCULITED_VERSION}" && \
+    git checkout -q FETCH_HEAD && \
+    CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go \
+    go build -trimpath \
+      -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
+      -o /out/occulited ./cmd/occulited && \
+    cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
+    cp catalog/catalog.json /out/catalog/catalog.json
+
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS native-builder
+
+ARG OPENCCU_LITE_COMMIT
+ARG OPENCCU_BASE_VERSION
+ARG PIVCCU_VERSION
+ARG HMCFGUSB_VERSION
+
+# hadolint ignore=DL3008
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      cmake \
+      git \
+      libssl-dev \
+      libusb-1.0-0-dev \
+      pkg-config \
+      python3 \
+      python3-html2text \
+      tcl8.6 \
+      tcl8.6-dev && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd -g 1001 build && \
+    useradd -u 1001 -g build -M -s /usr/sbin/nologin build && \
+    install -d -o build -g build /src /out /out/bin /out/lib /out/overlay /out/licenses
+
+COPY --chown=build:build bindlo.c /src/bindlo.c
+COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
+
+USER build
+WORKDIR /src
+
+# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect)
+#    and tclrega.so (clean-room session check shim for Tcl addons)
+RUN gcc -O2 -fPIC -shared -Wall -Werror -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
+    gcc -O2 -fPIC -shared -Wall -Wextra -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
+
+# 2. detect_radio_module (from openccu-lite/piVCCU)
+RUN git clone --depth 1 --branch "${PIVCCU_VERSION}" \
+      https://git.openccu-lite.de/openccu-lite/piVCCU.git /src/pivccu && \
+    make -C /src/pivccu/detect_radio_module \
+      CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread" && \
+    install -m 0755 /src/pivccu/detect_radio_module/detect_radio_module /out/bin/detect_radio_module
+
+# 3. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher)
+RUN git init -q /src/hmcfgusb && \
+    git -C /src/hmcfgusb remote add origin https://git.zerfleddert.de/git/hmcfgusb && \
+    git -C /src/hmcfgusb fetch --depth 1 origin "${HMCFGUSB_VERSION}" && \
+    git -C /src/hmcfgusb checkout -q FETCH_HEAD && \
+    make -C /src/hmcfgusb CC=gcc \
+      CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" flash-hmcfgusb && \
+    install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
+
+# 4. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw
+RUN git init -q /src/openccu-lite && \
+    git -C /src/openccu-lite remote add origin https://git.openccu-lite.de/openccu-lite/openccu-lite.git && \
+    git -C /src/openccu-lite fetch --depth 1 origin "${OPENCCU_LITE_COMMIT}" && \
+    git -C /src/openccu-lite checkout -q FETCH_HEAD && \
+    make -C /src/openccu-lite/buildroot-external/package/hmlangw \
+      CXX=g++ CXXFLAGS="-O2 -Wall -pipe" hmlangw && \
+    install -m 0755 /src/openccu-lite/buildroot-external/package/hmlangw/hmlangw /out/bin/hmlangw && \
+    mkdir -p /out/overlay/etc/config_templates /out/overlay/opt/HMServer/pages \
+      /out/overlay/bin /out/overlay/firmware && \
+    cp /src/openccu-lite/buildroot-external/overlay/lite/etc/hmipserver.default \
+      /out/overlay/etc/hmipserver.default && \
+    cp /src/openccu-lite/buildroot-external/overlay/lite/etc/config_templates/rfd.conf \
+      /src/openccu-lite/buildroot-external/overlay/lite/etc/config_templates/log4j2.xml \
+      /out/overlay/etc/config_templates/ && \
+    cp /src/openccu-lite/buildroot-external/overlay/lite/opt/HMServer/pages/Group*.ftl \
+      /out/overlay/opt/HMServer/pages/ && \
+    cp -a /src/openccu-lite/buildroot-external/overlay/base-openccu/firmware/. \
+      /out/overlay/firmware/ && \
+    for script in createBackup.sh restoreBackup.sh; do \
+      sed '1s|^#!/bin/sh|#!/bin/bash|' \
+        "/src/openccu-lite/buildroot-external/overlay/base-openccu/bin/${script}" \
+        >"/out/overlay/bin/${script}" && \
+      chmod 0755 "/out/overlay/bin/${script}"; \
+    done
+
+# 5. OpenCCU-Base: all radio daemons, Tcl modules, device types, HMServer/HMIPServer JARs
+RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
+      https://git.openccu-lite.de/openccu-lite/OpenCCU-Base.git /src/openccu-base && \
+    python3 /src/openccu-lite/buildroot-external/package/openccu-base/scripts/prune_source.py \
+      /src/openccu-lite/buildroot-external/package/openccu-base/openccu-base-paths.txt \
+      /src/openccu-base && \
+    ARCH_TRIPLET="$(gcc -dumpmachine)" && \
+    mkdir -p /out/rootfs/firmware && \
+    cp -a /src/openccu-base/firmware/. /out/rootfs/firmware/ && \
+    /src/openccu-lite/buildroot-external/package/openccu-base/rootfs-patches/stage_lite_www.sh \
+      /src/openccu-base /out/rootfs /usr/bin/tclsh8.6 /usr/bin/python3 && \
+    cmake -S /src/openccu-base -B /src/openccu-base/build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DDEPLOY_TO_REPO=OFF \
+      -DBUILD_DEFAULT_COMPONENTS=OFF \
+      -DBUILD_TCL_MODULES=ON \
+      -DBUILD_WEBUI_AND_DEVICETYPES=ON \
+      -DBUILD_WEBUI=OFF \
+      -DHAS_USB_SUPPORT=ON \
+      -DBUILD_SETINTERFACECLOCK=ON \
+      -DBUILD_CRYPTTOOL=ON \
+      -DBUILD_EQ3CONFIGCMD=ON \
+      -DBUILD_HS485D=ON \
+      -DBUILD_HS485DLOADER=ON \
+      -DBUILD_MULTIMACD=ON \
+      -DBUILD_RFD=ON \
+      -DBUILD_HMSERVER=ON \
+      -DBUILD_HMIP_TOOLS=ON \
+      -DOPENCCU_PYTHON_EXECUTABLE=/usr/bin/python3 \
+      -DOPENCCU_TCLSH_EXECUTABLE=/usr/bin/tclsh8.6 \
+      -DTARGET_PLATFORM="${ARCH_TRIPLET}" \
+      -DROOTFS_DIR=/out/rootfs && \
+    cmake --build /src/openccu-base/build --target package -j"$(nproc)" && \
+    cp /src/openccu-base/licenses/HMSL2.txt /out/licenses/HMSL2.txt && \
+    case "$(uname -m)" in \
+      aarch64) NRJAVA_ENTRY="native/linux/ARM_64/libNRJavaSerialv8.so" ;; \
+      x86_64)  NRJAVA_ENTRY="native/linux/x86_64/libNRJavaSerial.so" ;; \
+      *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;; \
+    esac && \
+    python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); open(sys.argv[3], "wb").write(z.read(sys.argv[2]))' \
+      /out/rootfs/opt/HMServer/HMIPServer.jar "${NRJAVA_ENTRY}" /out/lib/libNRJavaSerial.so
+
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+
+ARG LITE_VERSION
+ARG BASE_VERSION
+
+# hadolint ignore=DL3008
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      bash \
+      ca-certificates \
+      curl \
+      iproute2 \
+      libssl3t64 \
+      libusb-1.0-0 \
+      openjdk-21-jre-headless \
+      procps \
+      rsync \
+      stm32flash \
+      tcl8.6 \
+      tzdata && \
+    rm -rf /var/lib/apt/lists/* && \
+    find /usr/lib/jvm -name 'classes_nocoops.jsa' -delete && \
+    groupadd -g 1000 openccu && \
+    useradd -u 1000 -g openccu -M -d /usr/local/etc/occulite -s /usr/sbin/nologin openccu && \
+    mkdir -p \
+      /opt/HMServer /opt/HmIP \
+      /usr/lib/openccu-lite /usr/libexec/openccu-lite \
+      /usr/share/openccu-lite/licenses \
+      /etc/config_templates /etc/occulite \
+      /usr/local/etc/config /usr/local/etc/occulite /usr/local/tmp \
+      /var/etc /var/status /var/run /run/occulite /www && \
+    rm -rf /etc/config && \
+    ln -snf /usr/local/etc/config /etc/config && \
+    ln -snf /usr/bin/tclsh8.6 /bin/tclsh && \
+    ln -snf /etc/config/addons/www /www/addons && \
+    printf '/usr/lib/openccu-lite\n' >/etc/ld.so.conf.d/openccu-lite.conf && \
+    printf 'VERSION=%s\nLITE=%s\nPRODUCT=oci\nPLATFORM=oci\nVARIANT=lite\n' \
+      "${BASE_VERSION}" "${LITE_VERSION}" >/VERSION
+
+# occulited binary and bundled addon catalog
+COPY --from=occulited-builder /out/occulited /usr/bin/occulited
+COPY --from=occulited-builder /out/catalog/catalog.json /etc/occulite/catalog.json
+
+# Native shims, radio detector, flasher, and hmlangw
+COPY --from=native-builder /out/lib/libbindlo.so /usr/lib/openccu-lite/libbindlo.so
+COPY --from=native-builder /out/lib/libNRJavaSerial.so /usr/lib/openccu-lite/libNRJavaSerial.so
+COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
+COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
+COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
+COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
+
+# OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
+COPY --from=native-builder /out/rootfs/bin/ /bin/
+COPY --from=native-builder /out/rootfs/lib/ /usr/lib/openccu-lite/
+COPY --from=native-builder /out/rootfs/usr/lib/tcl8.2/homematic/ /usr/lib/tcl8.6/homematic/
+COPY --from=native-builder /out/rootfs/opt/HMServer/ /opt/HMServer/
+COPY --from=native-builder /out/rootfs/opt/HmIP/ /opt/HmIP/
+COPY --from=native-builder /out/rootfs/firmware/ /firmware/
+COPY --from=native-builder /out/rootfs/www/ /www/
+COPY --from=native-builder /src/openccu-base/etc/config_templates/ /etc/config_templates/
+COPY --from=native-builder /out/licenses/HMSL2.txt /usr/share/openccu-lite/licenses/HMSL2.txt
+
+# openccu-lite overrides (HMSL 2.0 modified pages/configs, backup scripts, coprocessor firmware)
+COPY --from=native-builder /out/overlay/etc/hmipserver.default /etc/hmipserver.default
+COPY --from=native-builder /out/overlay/etc/config_templates/ /etc/config_templates/
+COPY --from=native-builder /out/overlay/opt/HMServer/pages/ /opt/HMServer/pages/
+COPY --from=native-builder /out/overlay/firmware/ /firmware/
+COPY --from=native-builder /out/overlay/bin/ /bin/
+
+COPY HMServer.conf /etc/HMServer.conf
+COPY reboot-shim.sh /sbin/reboot
+
+RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
+    ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
+    ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \
+    ldconfig && \
+    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /sbin/reboot \
+      /bin/detect_radio_module /bin/hmlangw \
+      /bin/multimacd /bin/rfd /bin/hs485d /bin/hs485dLoader \
+      /bin/eq3configcmd /bin/crypttool /bin/SetInterfaceClock \
+      /bin/createBackup.sh /bin/restoreBackup.sh
+
+USER 1000:1000
+WORKDIR /usr/local/etc/occulite
+STOPSIGNAL SIGTERM
+CMD ["/usr/bin/occulited", "--listen", "127.0.0.1:8183", "--log", "text"]
