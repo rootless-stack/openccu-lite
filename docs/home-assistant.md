@@ -90,7 +90,7 @@ Open `http://<openccu-host>` (or `https://<openccu-host>`) in your browser:
 
 `homematicip_local`'s direct CCU backend relies on ReGaHSS JSON-RPC, which `openccu-lite` intentionally omits. **[OpenCCU-Loom](https://github.com/SukramJ/openccu-loom)** bridges `openccu-lite`'s `occulited` API and event stream into Home Assistant over REST + WebSocket (no inbound XML-RPC callback ports required inside Home Assistant).
 
-> **Architecture support:** Upstream `ghcr.io/sukramj/openccu-loom` publishes `linux/amd64` and `linux/arm64` images (32-bit `linux/arm/v7` is not supported).
+> **Architecture support:** `ghcr.io/rootless-stack/openccu-loom:0` is built multi-arch (`linux/amd64`, `linux/arm64`, and `linux/arm/v7`) and Sigstore/Rekor-signed from [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) source.
 
 ### 2a. Install the Loom config and Quadlet unit
 
@@ -163,7 +163,9 @@ If you are migrating an existing Home Assistant `homematicip_local` entry from a
 
 ## Updating Optional Units
 
-Both `openccu-caddy` and `openccu-loom` use digest-pinned upstream images (they are not governed by `podman-auto-update.timer`). When updating this repository:
+Both `openccu-caddy` (`docker.io/library/caddy:2-alpine`) and `openccu-loom` (`ghcr.io/rootless-stack/openccu-loom:0`) use floating major tags with `AutoUpdate=registry`, so `podman-auto-update.timer` keeps their images current automatically (with Sigstore/Rekor verification applied to `ghcr.io/rootless-stack/openccu-loom` when the trust policy from [docs/host-setup.md](host-setup.md#enforcing-sigstore-and-rekor-image-signatures) is installed).
+
+When updating unit files from this repository:
 
 ```sh
 git -C /opt/rootless-stack/openccu-lite pull

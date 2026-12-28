@@ -144,6 +144,7 @@ Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) t
 | `ghcr.io/rootless-stack/openccu-lite:3` | Latest `3.x` release + nightly Debian security rebuilds | Default (`AutoUpdate=registry` / Raspberry Pis) |
 | `ghcr.io/rootless-stack/openccu-lite:3.0` | Latest `3.0.x` patch release | Pinning to a minor series |
 | `ghcr.io/rootless-stack/openccu-lite:3.0.2` | Exact upstream `openccu-lite` version | Strict version pinning |
+| `ghcr.io/rootless-stack/openccu-loom:0` | Latest `0.x` OpenCCU-Loom (`amd64`/`arm64`/`arm/v7`) | Optional Home Assistant bridge (`AutoUpdate=registry`) |
 
 - **Automatic image updates (Podman):** run `systemctl --user enable --now podman-auto-update.timer` as `openccu-svc` (optionally enforce Sigstore/Rekor signatures first — see [docs/host-setup.md](docs/host-setup.md#enforcing-sigstore-and-rekor-image-signatures)).
 - **Updating unit files:**

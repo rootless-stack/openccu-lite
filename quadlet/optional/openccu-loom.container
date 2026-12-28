@@ -2,7 +2,7 @@
 # Bridges openccu-lite to Home Assistant (Homematic(IP) Local loom backend or
 # MQTT Discovery), REST/WebSocket API, MCP, and optional Matter bridge.
 #
-# Supported architectures: linux/amd64, linux/arm64 (no 32-bit arm/v7 image).
+# Supported architectures: linux/amd64, linux/arm64, linux/arm/v7.
 #
 # Prerequisites (as openccu-svc):
 #   mkdir -p ~/config/loom ~/loom-data
@@ -21,7 +21,8 @@ After=network-online.target openccu-occulited.service
 Wants=network-online.target openccu-occulited.service
 
 [Container]
-Image=ghcr.io/sukramj/openccu-loom:0.126.0@sha256:06ead83f9e444290de028f0dac9183acc7c67d5191c89c44200fd14ac94d843f
+Image=ghcr.io/rootless-stack/openccu-loom:0
+AutoUpdate=registry
 ContainerName=openccu-loom
 Network=host
 # Upstream image uses gcr.io/distroless/static-debian12:nonroot (UID/GID 65532).

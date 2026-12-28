@@ -1,18 +1,28 @@
 #!/bin/sh
 # validate.sh <image> <local ref> — per-arch pre-push validation for
-# ghcr.io/rootless-stack/openccu-lite (called by rootless-stack/.github
-# build-image.yml on linux/amd64, linux/arm64, and linux/arm/v7 before promotion).
+# ghcr.io/rootless-stack/openccu-lite and ghcr.io/rootless-stack/openccu-loom
+# (called by rootless-stack/.github build-image.yml before promotion).
 set -eu
 
 image=$1
 ref=$2
 
+RUNTIME="${CONTAINER_RUNTIME:-podman}"
+
+if [ "$image" = "openccu-loom" ]; then
+    "$RUNTIME" run --rm \
+        --security-opt label=disable \
+        --read-only \
+        --cap-drop=ALL \
+        --security-opt no-new-privileges \
+        "$ref" version | grep -q 'openccu-loom'
+    exit 0
+fi
+
 if [ "$image" != "openccu-lite" ]; then
     echo "unexpected image name: $image" >&2
     exit 1
 fi
-
-RUNTIME="${CONTAINER_RUNTIME:-podman}"
 
 run_check() {
     "$RUNTIME" run --rm --entrypoint "" --security-opt label=disable "$@"

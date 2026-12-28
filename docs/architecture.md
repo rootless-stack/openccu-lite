@@ -23,7 +23,7 @@ These units are opt-in and not copied by default — see [docs/home-assistant.md
 | Container | Network | Memory Cap | Role |
 | --- | --- | --- | --- |
 | `openccu-caddy` | `host` | `128M` | Optional Caddy reverse proxy on `:80` (and optionally self-signed `:443`) in front of `127.0.0.1:8183` |
-| `openccu-loom` | `host` | `256M` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge (`:8119`, `amd64`/`arm64`) for Home Assistant (`homematicip_local` Loom backend or MQTT Discovery) |
+| `openccu-loom` | `host` | `256M` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge (`:8119`, `amd64`/`arm64`/`arm/v7`) for Home Assistant (`homematicip_local` Loom backend or MQTT Discovery) |
 
 ---
 
