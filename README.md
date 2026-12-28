@@ -7,9 +7,17 @@
 
 Rootless, multi-architecture (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a lean Homematic & Homematic IP central unit without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged` container.
 
-- **Container image:** [`ghcr.io/rootless-stack/openccu-lite:3`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) (floating `:3` major tag, `:3.0` minor tag, and exact release tags such as `:3.0.2`)
-- **Deployment files:** [Podman Quadlets](quadlet/) ([openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml)
+- **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy & Loom](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml)
 - **Supported protocols:** Homematic IP (`HmIP-RF`), Homematic IP Wired (`HmIPW-DRAP`), classic Homematic (`BidCoS-RF`), classic Homematic Wired (`HMW-LGW`), and heating groups (`VirtualDevices`)
+
+### Container Images Built in This Repository
+
+| Image | Architectures | Tags | Role |
+| --- | --- | --- | --- |
+| [`ghcr.io/rootless-stack/openccu-lite`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) | `amd64`, `arm64`, `arm/v7` | `:3`, `:3.0`, `:3.0.2` | Core OpenCCU-Lite stack (`radio-init`, `multimacd`, `rfd`, `hmipserver`, `hs485d`, `hmlangw`, `occulited`) |
+| [`ghcr.io/rootless-stack/openccu-loom`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-loom) | `amd64`, `arm64`, `arm/v7` | `:0`, `:0.126`, `:0.126.0` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge for Home Assistant (`Homematic(IP) Local` Loom backend / MQTT Discovery), REST/WebSocket, MCP, and Matter |
+
+Both images are built from source in this repository and signed with Sigstore (keyless + org key) and Rekor transparency logs.
 
 ---
 
@@ -172,4 +180,4 @@ Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) t
 
 ## License
 
-All packaging, scripts, Quadlet units, Docker Compose definitions, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions (`occulited` under GPL-3.0-only, optional `bmcond` under GPL-2.0-or-later, and eQ-3 OCCU components fetched at build time under HMSL 2.0).
+All packaging, scripts, Quadlet units, Docker Compose definitions, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions (`occulited` under GPL-3.0-only, optional `bmcond` under GPL-2.0-or-later, optional `openccu-loom` under Apache-2.0, and eQ-3 OCCU components fetched at build time under HMSL 2.0).
