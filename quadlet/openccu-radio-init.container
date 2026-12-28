@@ -19,7 +19,6 @@ DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
-Memory=128m
 EnvironmentFile=-%h/config/env
 AddDevice=/dev/raw-uart:/dev/raw-uart
 Volume=%h/data:/usr/local:z
@@ -32,6 +31,7 @@ Exec=/usr/libexec/openccu-lite/run-radio-init.sh
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=/usr/bin/mkdir -p %t/openccu-lite/run %t/openccu-lite/var
+MemoryMax=128M
 TimeoutStartSec=180
 
 [Install]

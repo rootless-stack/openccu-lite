@@ -17,7 +17,6 @@ DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
-Memory=256m
 EnvironmentFile=-%h/config/env
 Volume=%h/data:/usr/local:z
 Volume=%t/openccu-lite/run:/run/occulite:z
@@ -39,6 +38,7 @@ HealthOnFailure=kill
 StopTimeout=15
 
 [Service]
+MemoryMax=256M
 Restart=always
 RestartSec=3
 TimeoutStartSec=120

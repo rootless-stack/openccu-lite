@@ -19,7 +19,6 @@ DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
-Memory=128m
 AddDevice=/dev/raw-uart:/dev/raw-uart
 AddDevice=/dev/eq3loop:/dev/eq3loop
 Volume=%t/openccu-lite/run:/run/occulite:ro,z
@@ -42,6 +41,7 @@ StopTimeout=15
 
 [Service]
 ExecStartPost=/bin/sh -c 'for i in $(seq 1 30); do [ -c /dev/mmd_hmip ] && [ -c /dev/mmd_bidcos ] && exit 0; sleep 1; done; exit 1'
+MemoryMax=128M
 LimitNOFILE=1000
 LimitRTPRIO=99
 Restart=on-failure

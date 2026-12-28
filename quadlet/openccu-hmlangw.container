@@ -20,7 +20,6 @@ DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
-Memory=64m
 AddDevice=/dev/mmd_bidcos:/dev/mmd_bidcos
 Volume=%t/openccu-lite/run:/run/occulite:ro,z
 Volume=%t/openccu-lite/var:/var:z
@@ -41,6 +40,7 @@ HealthOnFailure=kill
 StopTimeout=15
 
 [Service]
+MemoryMax=64M
 Restart=on-failure
 RestartSec=3
 TimeoutStartSec=60

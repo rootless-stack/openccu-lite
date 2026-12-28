@@ -20,7 +20,6 @@ DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
-Memory=128m
 EnvironmentFile=-%h/config/env
 AddDevice=/dev/mmd_bidcos:/dev/mmd_bidcos
 Volume=%h/data:/usr/local:z
@@ -43,6 +42,7 @@ HealthOnFailure=kill
 StopTimeout=30
 
 [Service]
+MemoryMax=128M
 Restart=on-failure
 RestartSec=3
 TimeoutStartSec=180

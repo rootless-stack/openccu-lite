@@ -21,7 +21,6 @@ DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
-Memory=768m
 EnvironmentFile=-%h/config/env
 AddDevice=/dev/mmd_hmip:/dev/mmd_hmip
 Volume=%h/data:/usr/local:z
@@ -45,6 +44,7 @@ HealthOnFailure=kill
 StopTimeout=30
 
 [Service]
+MemoryMax=768M
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5
