@@ -229,6 +229,13 @@ COPY --from=native-builder /out/overlay/bin/ /bin/
 
 COPY HMServer.conf /etc/HMServer.conf
 COPY reboot-shim.sh /sbin/reboot
+COPY run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
+COPY run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
+COPY run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh
+COPY run-hmipserver.sh /usr/libexec/openccu-lite/run-hmipserver.sh
+COPY run-hs485d.sh /usr/libexec/openccu-lite/run-hs485d.sh
+COPY run-hmlangw.sh /usr/libexec/openccu-lite/run-hmlangw.sh
+COPY run-occulited.sh /usr/libexec/openccu-lite/run-occulited.sh
 
 RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
@@ -238,9 +245,16 @@ RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
       /bin/detect_radio_module /bin/hmlangw \
       /bin/multimacd /bin/rfd /bin/hs485d /bin/hs485dLoader \
       /bin/eq3configcmd /bin/crypttool /bin/SetInterfaceClock \
-      /bin/createBackup.sh /bin/restoreBackup.sh
+      /bin/createBackup.sh /bin/restoreBackup.sh \
+      /usr/libexec/openccu-lite/run-radio-init.sh \
+      /usr/libexec/openccu-lite/run-multimacd.sh \
+      /usr/libexec/openccu-lite/run-rfd.sh \
+      /usr/libexec/openccu-lite/run-hmipserver.sh \
+      /usr/libexec/openccu-lite/run-hs485d.sh \
+      /usr/libexec/openccu-lite/run-hmlangw.sh \
+      /usr/libexec/openccu-lite/run-occulited.sh
 
 USER 1000:1000
 WORKDIR /usr/local/etc/occulite
 STOPSIGNAL SIGTERM
-CMD ["/usr/bin/occulited", "--listen", "127.0.0.1:8183", "--log", "text"]
+CMD ["/usr/libexec/openccu-lite/run-occulited.sh"]
