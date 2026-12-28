@@ -1,0 +1,63 @@
+name: images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - dockerfiles/**
+      - tests/validate.sh
+      - .github/workflows/images.yml
+  pull_request:
+    paths:
+      - dockerfiles/**
+      - tests/validate.sh
+      - .github/workflows/images.yml
+  # Nightly cold rebuild: picks up Debian security fixes. Promote publishes
+  # only when the image content changed.
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      no-cache:
+        description: Rebuild cold, like the nightly run (an urgent package fix)
+        type: boolean
+        default: false
+      resign:
+        description: Promote and sign the image even if unchanged (key rotation)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: rootless-stack/.github/.github/workflows/build-image.yml@main
+    with:
+      image: openccu-lite
+      context: dockerfiles/openccu-lite
+      no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
+      # Runs on each architecture (amd64 and arm64) before candidate push.
+      validate: tests/validate.sh
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: write
+
+  promote:
+    needs: build
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    uses: rootless-stack/.github/.github/workflows/promote-image.yml@main
+    with:
+      image: openccu-lite
+      tag: "3.0"
+      resign: ${{ inputs.resign || false }}
+    secrets:
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write

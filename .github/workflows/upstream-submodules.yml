@@ -1,0 +1,76 @@
+# Weekly check for upstream openccu-lite and occulited releases on
+# git.openccu-lite.de, synchronizing both submodules and Dockerfile ARG pins
+# in a single PR so tests/check-pins.sh stays green.
+name: upstream-submodules
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Update upstream submodules and sync Dockerfile pins
+        id: sync
+        run: |
+          git submodule update --remote vendor/openccu-lite vendor/occulited
+
+          occ_commit=$(git -C vendor/occulited rev-parse HEAD)
+          lite_commit=$(git -C vendor/openccu-lite rev-parse HEAD)
+          lite_ver=$(sed -n 's/^VERSION=//p' vendor/openccu-lite/LITE-VERSION | head -n 1)
+          base_compat=$(sed -n 's/^BASE=//p' vendor/openccu-lite/LITE-VERSION | head -n 1)
+          base_tag=$(sed -n 's/^OPENCCU_BASE_VERSION = //p' vendor/openccu-lite/buildroot-external/package/openccu-base/openccu-base.mk | head -n 1)
+          pivccu_tag=$(sed -n 's/^DETECT_RADIO_MODULE_VERSION = //p' vendor/openccu-lite/buildroot-external/package/detect_radio_module/detect_radio_module.mk | head -n 1)
+          hmcfgusb_rev=$(sed -n 's/^HMCFGUSB_VERSION = //p' vendor/openccu-lite/buildroot-external/package/hmcfgusb/hmcfgusb.mk | head -n 1)
+
+          df=dockerfiles/openccu-lite/Dockerfile
+          sed -i \
+            -e "s|^ARG OCCULITED_VERSION=.*|ARG OCCULITED_VERSION=${occ_commit}|" \
+            -e "s|^ARG OPENCCU_LITE_COMMIT=.*|ARG OPENCCU_LITE_COMMIT=${lite_commit}|" \
+            -e "s|^ARG OPENCCU_BASE_VERSION=.*|ARG OPENCCU_BASE_VERSION=${base_tag}|" \
+            -e "s|^ARG PIVCCU_VERSION=.*|ARG PIVCCU_VERSION=${pivccu_tag}|" \
+            -e "s|^ARG HMCFGUSB_VERSION=.*|ARG HMCFGUSB_VERSION=${hmcfgusb_rev}|" \
+            -e "s|^ARG LITE_VERSION=.*|ARG LITE_VERSION=${lite_ver}|" \
+            -e "s|^ARG BASE_VERSION=.*|ARG BASE_VERSION=${base_compat}|" \
+            "$df"
+
+          ./tests/check-pins.sh
+
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "lite_ver=${lite_ver}" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open PR with updated submodules and Dockerfile pins
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LITE_VER: ${{ steps.sync.outputs.lite_ver }}
+        run: |
+          branch="chore/upstream-sync"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add vendor/openccu-lite vendor/occulited dockerfiles/openccu-lite/Dockerfile
+          git commit -m "chore(deps): sync upstream openccu-lite ${LITE_VER}"
+          git push --force-with-lease origin "$branch"
+          if ! gh pr view "$branch" >/dev/null 2>&1; then
+            gh pr create \
+              --head "$branch" \
+              --base main \
+              --title "chore(deps): sync upstream openccu-lite ${LITE_VER}" \
+              --body "Automated sync of \`vendor/openccu-lite\`, \`vendor/occulited\`, and pinned \`Dockerfile\` build arguments."
+          fi

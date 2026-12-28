@@ -1,0 +1,60 @@
+# Validates Quadlet units against Podman 5.5, docker-compose.yml syntax,
+# shell scripts, and Dockerfile-to-submodule version pins.
+name: check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - quadlet/**
+      - systemd/**
+      - docker-compose.yml
+      - dockerfiles/**
+      - tests/**
+      - vendor/**
+      - .gitmodules
+      - .github/workflows/check.yml
+  pull_request:
+    paths:
+      - quadlet/**
+      - systemd/**
+      - docker-compose.yml
+      - dockerfiles/**
+      - tests/**
+      - vendor/**
+      - .gitmodules
+      - .github/workflows/check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Raise together with the podman version in rootless-stack/base README.
+  PODMAN: quay.io/podman/stable:v5.5@sha256:25d49cf990843962043942db172c7ef5c6f85012384aada7976aec65906ae209
+
+jobs:
+  units:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate Quadlet units (Podman 5.5)
+        run: |
+          podman run --rm -v "$PWD/quadlet:/units:ro" -e QUADLET_UNIT_DIRS=/units \
+            "$PODMAN" /usr/libexec/podman/quadlet -dryrun -user >/dev/null
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml config --quiet
+
+  lint:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Verify Dockerfile pins match submodules
+        run: ./tests/check-pins.sh
+      - name: ShellCheck wrapper and test scripts
+        run: shellcheck dockerfiles/openccu-lite/*.sh tests/*.sh
