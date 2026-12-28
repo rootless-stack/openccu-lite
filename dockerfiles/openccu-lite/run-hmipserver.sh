@@ -24,6 +24,12 @@ fi
 mkdir -p /var/lock /run/lock /tmp/measurement /var/hmipserver /var/hmipserver/diagrams-off \
   /usr/local/etc/config/crRFD/data /usr/local/etc/config/eshlight
 
+# Clear stale RXTX serial lockfiles from previous container runs.
+# /var is a shared host tmpfs; because Java runs as PID 1 inside the container,
+# a leftover /var/lock/LCK..mmd_hmip containing PID 1 makes libNRJavaSerial
+# think the port is held by a live process and fail with NoSuchPortException.
+rm -f /var/lock/LCK..* /run/lock/LCK..*
+
 HMIP_JAVA_OPTS=""
 HMIP_CLASSPATH="/opt/HMServer/HMIPServer.jar:/opt/HMServer/coupling/ESHBridge.jar"
 HMIP_CLASS="de.eq3.ccu.server.ip.HMIPServer"
