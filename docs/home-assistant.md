@@ -161,9 +161,38 @@ If you are migrating an existing Home Assistant `homematicip_local` entry from a
 
 ---
 
+## Part 5 — Optional Logic Engine (`openccu-logic`)
+
+If you migrated from a CCU3 or OpenCCU and want to keep existing CCU-style programs and system variables (from `homematic.regadom`) without rewriting them in Home Assistant, deploy `quadlet/optional/openccu-logic.container`. It binds strictly to loopback (`127.0.0.1:8301` for its UI and `127.0.0.1:31310` for the `Logic` RPC interface, which `openccu-loom` and `node-red-contrib-ccu` ≥ 4.14.0 can consume).
+
+1. Create a scoped API token in `occulited` and install the unit as `openccu-svc`:
+
+   ```sh
+   sudo -u openccu-svc -H -s
+   export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+   cd ~ && umask 077
+   R=/opt/rootless-stack/openccu-lite
+
+   mkdir -p config/logic logic-data
+   podman exec openccu-occulited occulited token create \
+     --name logic \
+     --scopes rpc:admin,meta:read,meta:write,meta:interface,regadom:read,system:read \
+     > config/logic/token
+   chmod 0600 config/logic/token
+
+   cp "$R/quadlet/optional/openccu-logic.container" .config/containers/systemd/
+   systemctl --user daemon-reload
+   systemctl --user restart openccu.service
+   ```
+
+2. Uncomment the `handle /addons/logic* { reverse_proxy 127.0.0.1:8301 }` block in `~/config/caddy/Caddyfile` (or add the same route to your external reverse proxy) and reload Caddy (`podman kill --signal USR1 openccu-caddy`).
+3. Open `http://<openccu-host>/addons/logic/` (or `https://<openccu-host>/addons/logic/`) to import programs and system variables from `homematic.regadom` or an `.sbk` backup.
+
+---
+
 ## Updating Optional Units
 
-Both `openccu-caddy` (`docker.io/library/caddy:2-alpine`) and `openccu-loom` (`ghcr.io/rootless-stack/openccu-loom:0`) use floating major tags with `AutoUpdate=registry`, so `podman-auto-update.timer` keeps their images current automatically (with Sigstore/Rekor verification applied to `ghcr.io/rootless-stack/openccu-loom` when the trust policy from [docs/host-setup.md](host-setup.md#enforcing-sigstore-and-rekor-image-signatures) is installed).
+All optional units (`openccu-caddy`, `openccu-loom`, and `openccu-logic`) use floating major tags with `AutoUpdate=registry`, so `podman-auto-update.timer` keeps their images current automatically (with Sigstore/Rekor verification applied to `ghcr.io/rootless-stack/*` when the trust policy from [docs/host-setup.md](host-setup.md#enforcing-sigstore-and-rekor-image-signatures) is installed). See [docs/host-setup.md](host-setup.md#host-firewall-configuration) for required host firewall ports.
 
 When updating unit files from this repository:
 

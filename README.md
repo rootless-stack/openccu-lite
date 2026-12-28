@@ -16,8 +16,9 @@ Rootless, multi-architecture (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) cont
 | --- | --- | --- | --- |
 | [`ghcr.io/rootless-stack/openccu-lite`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) | `amd64`, `arm64`, `arm/v7` | `:3`, `:3.0`, `:3.0.2` | Core OpenCCU-Lite stack (`radio-init`, `multimacd`, `rfd`, `hmipserver`, `hs485d`, `hmlangw`, `occulited`) |
 | [`ghcr.io/rootless-stack/openccu-loom`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-loom) | `amd64`, `arm64`, `arm/v7` | `:0`, `:0.126`, `:0.126.0` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge for Home Assistant (`Homematic(IP) Local` Loom backend / MQTT Discovery), REST/WebSocket, MCP, and Matter |
+| [`ghcr.io/rootless-stack/openccu-logic`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-logic) | `amd64`, `arm64`, `arm/v7` | `:1`, `:1.0.0-rc.0` | Optional [Logic](https://git.openccu-lite.de/openccu-lite/lite-addon-logic) engine for CCU-style programs & system variables imported from `homematic.regadom` |
 
-Both images are built from source in this repository and signed with Sigstore (keyless + org key) and Rekor transparency logs.
+All three images are built from source in this repository and signed with Sigstore (keyless + org key) and Rekor transparency logs.
 
 ---
 
@@ -153,6 +154,7 @@ Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) t
 | `ghcr.io/rootless-stack/openccu-lite:3.0` | Latest `3.0.x` patch release | Pinning to a minor series |
 | `ghcr.io/rootless-stack/openccu-lite:3.0.2` | Exact upstream `openccu-lite` version | Strict version pinning |
 | `ghcr.io/rootless-stack/openccu-loom:0` | Latest `0.x` OpenCCU-Loom (`amd64`/`arm64`/`arm/v7`) | Optional Home Assistant bridge (`AutoUpdate=registry`) |
+| `ghcr.io/rootless-stack/openccu-logic:1` | Latest `1.x` Logic addon (`amd64`/`arm64`/`arm/v7`) | Optional CCU programs & system variables (`AutoUpdate=registry`) |
 
 - **Automatic image updates (Podman):** run `systemctl --user enable --now podman-auto-update.timer` as `openccu-svc` (optionally enforce Sigstore/Rekor signatures first — see [docs/host-setup.md](docs/host-setup.md#enforcing-sigstore-and-rekor-image-signatures)).
 - **Updating unit files:**
@@ -172,7 +174,7 @@ Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) t
 | --- | --- |
 | **[docs/home-assistant.md](docs/home-assistant.md)** | Optional Caddy reverse proxy (`:80` / self-signed `:443`), optional `openccu-loom` Quadlet, pairing with `occulited`, and Home Assistant (`Homematic(IP) Local`) setup |
 | **[docs/radio-modules.md](docs/radio-modules.md)** | Hardware support matrix, multiple radio modules, `HM-CFG-USB-2`, `HB-RF-ETH`, LAN gateways, `hmlangw` mode, and experimental driverless `bmcond` mode |
-| **[docs/host-setup.md](docs/host-setup.md)** | Raspberry Pi GPIO UART configuration, UEFI Secure Boot (MOK), non-APT distributions, and Sigstore / Rekor signature enforcement |
+| **[docs/host-setup.md](docs/host-setup.md)** | Host firewall ports (`ufw` / `nftables`), Raspberry Pi GPIO UART configuration, UEFI Secure Boot (MOK), non-APT distributions, and Sigstore / Rekor signature enforcement |
 | **[docs/migration.md](docs/migration.md)** | Migrating from OpenCCU / RaspberryMatic / CCU3 (`.sbk` import or volume copy), HmIP adapter exchange, Home Assistant (`OpenCCU-Loom`), Node-RED, ioBroker, and rollback |
 | **[docs/architecture.md](docs/architecture.md)** | Multi-container architecture, dynamic radio planning, rootless security posture, `libbindlo.so` loopback shims, and volume layout |
 
@@ -180,4 +182,4 @@ Using **Home Assistant**? See [docs/home-assistant.md](docs/home-assistant.md) t
 
 ## License
 
-All packaging, scripts, Quadlet units, Docker Compose definitions, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions (`occulited` under GPL-3.0-only, optional `bmcond` under GPL-2.0-or-later, optional `openccu-loom` under Apache-2.0, and eQ-3 OCCU components fetched at build time under HMSL 2.0).
+All packaging, scripts, Quadlet units, Docker Compose definitions, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions (`occulited` under GPL-3.0-only, optional `bmcond` under GPL-2.0-or-later, optional `openccu-loom` under Apache-2.0, optional `openccu-logic` under MIT, and eQ-3 OCCU components fetched at build time under HMSL 2.0).

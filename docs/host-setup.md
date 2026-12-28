@@ -1,6 +1,63 @@
 # Platform-Specific Host Setup & Image Verification
 
-This guide covers platform-specific kernel prerequisites and cryptographic image verification options referenced from the main [README](../README.md).
+This guide covers platform-specific kernel prerequisites, host firewall rules, and cryptographic image verification options referenced from the main [README](../README.md).
+
+---
+
+## Host Firewall Configuration
+
+Because every container in this stack runs unprivileged with `DropCapability=ALL` (no `CAP_NET_ADMIN`), **`openccu-lite`'s built-in Firewall page cannot modify host `iptables`/`nftables` rules**. Manage inbound and outbound rules directly in your host firewall (`ufw`, `nftables`, or `firewalld`).
+
+All core internal daemons (`occulited` `8183`/`8184`, `hs485d` `32000`, `rfd` `32001`, `hmipserver` `32010`/`39292`, and optional `openccu-logic` `8301`/`31310`) bind strictly to **`127.0.0.1`** and never need inbound firewall rules.
+
+### Inbound Ports (LAN → Host)
+
+Open only the ports for the optional components you actually deploy, restricted to your LAN subnet (e.g. `192.168.1.0/24`):
+
+| Port / Proto | Component | When Needed |
+| --- | --- | --- |
+| `80/tcp` | `openccu-caddy` (or external proxy) | Plain HTTP Web UI / `lite-rpc` access |
+| `443/tcp` | `openccu-caddy` (or external proxy) | HTTPS Web UI / `lite-rpc` access |
+| `8119/tcp` | `openccu-loom` | Config UI + REST/WebSocket for Home Assistant (`homematicip_local` Loom backend) |
+| `5353/udp` | `openccu-loom` | Optional mDNS auto-discovery on the LAN |
+| `5540/udp` | `openccu-loom` | Optional Matter bridge (off by default) |
+| `2000/tcp`, `2001/tcp` | `openccu-hmlangw` | Only when running this host as a BidCoS LAN gateway (`data/HMLGW`) |
+| `2000`, `2001`, `2010`, `9292/tcp` | Classic XML-RPC | Off by default — only if explicitly enabled under **System → Remote access** for legacy clients |
+
+> **No callback ports for `openccu-loom`:** When `openccu-loom` talks to `openccu-lite` on `127.0.0.1:8183`, it uses `lite-rpc` over loopback — ports `8120` and `8129` do **not** need to be opened on the host firewall.
+
+### Outbound Ports (Host → LAN Radio Gateways)
+
+If your host firewall restricts outbound traffic, allow outbound LAN connections to any network-attached Homematic gateways you use:
+
+| Port / Proto | Gateway | Purpose |
+| --- | --- | --- |
+| `43438/tcp`, `43439/tcp`, `43439/udp` | `HmIP-HAP`, `HmIPW-DRAP` | HmIP / HmIP-Wired access point discovery & control |
+| `2000/tcp`, `2001/tcp` | `HM-LGW`, `HMW-LGW` | Classic BidCoS-RF / BidCoS-Wired LAN gateways |
+| `3008/tcp`, `3008/udp` | `HB-RF-ETH` | Remote raw-UART radio bridge (`hb_rf_eth` / `bmcond`) |
+
+### Example: `ufw` (Debian / Ubuntu / Raspberry Pi OS)
+
+```sh
+LAN=192.168.1.0/24
+
+# Optional Caddy reverse proxy (Web UI + /addons/logic/ + lite-rpc)
+sudo ufw allow from "$LAN" to any port 80 proto tcp comment "openccu-caddy HTTP"
+sudo ufw allow from "$LAN" to any port 443 proto tcp comment "openccu-caddy HTTPS"
+
+# Optional OpenCCU-Loom (Home Assistant + Config UI)
+sudo ufw allow from "$LAN" to any port 8119 proto tcp comment "openccu-loom API/UI"
+# Optional mDNS discovery:
+sudo ufw allow from "$LAN" to any port 5353 proto udp comment "openccu-loom mDNS"
+```
+
+### Example: `nftables`
+
+```nft
+# Inside your input chain (assuming established,related and iif lo are accepted):
+ip saddr 192.168.1.0/24 tcp dport { 80, 443 } accept comment "openccu-caddy"
+ip saddr 192.168.1.0/24 tcp dport 8119 accept comment "openccu-loom"
+```
 
 ---
 

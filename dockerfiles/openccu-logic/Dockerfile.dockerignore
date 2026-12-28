@@ -1,0 +1,6 @@
+# Per-Dockerfile ignore for dockerfiles/openccu-logic/Dockerfile (context: .)
+*
+!dockerfiles/openccu-logic/**
+!vendor/lite-addon-logic/**
+**/.git
+**/.git/**

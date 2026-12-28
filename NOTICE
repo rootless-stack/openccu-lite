@@ -23,6 +23,10 @@ Licences
 - The optional companion container image ghcr.io/rootless-stack/openccu-loom
   packages upstream OpenCCU-Loom (https://github.com/SukramJ/openccu-loom,
   Copyright The openccu-loom Authors), licensed under the Apache License 2.0.
+- The optional companion container image ghcr.io/rootless-stack/openccu-logic
+  packages upstream lite-addon-logic
+  (https://git.openccu-lite.de/openccu-lite/lite-addon-logic), licensed under
+  the MIT License.
 - eQ-3's OCCU software (multimacd, rfd, hs485d, hs485dLoader, HMIPServer.jar,
   HMServer.jar, ESHBridge.jar, hmip-copro-update.jar, eq3configcmd, crypttool,
   SetInterfaceClock, and firmware files) is fetched at image build time from

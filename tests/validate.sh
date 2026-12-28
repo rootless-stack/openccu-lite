@@ -19,6 +19,16 @@ if [ "$image" = "openccu-loom" ]; then
     exit 0
 fi
 
+if [ "$image" = "openccu-logic" ]; then
+    "$RUNTIME" run --rm \
+        --security-opt label=disable \
+        --read-only \
+        --cap-drop=ALL \
+        --security-opt no-new-privileges \
+        "$ref" -version | grep -q '.'
+    exit 0
+fi
+
 if [ "$image" != "openccu-lite" ]; then
     echo "unexpected image name: $image" >&2
     exit 1

@@ -1,0 +1,57 @@
+# Optional openccu-lite Logic daemon (https://git.openccu-lite.de/openccu-lite/lite-addon-logic).
+# Runs CCU-style programs and system variables imported from homematic.regadom,
+# serving its UI on 127.0.0.1:8301 (/addons/logic/) and the "Logic" RPC
+# interface on 127.0.0.1:31310. Opens zero external network ports.
+#
+# Supported architectures: linux/amd64, linux/arm64, linux/arm/v7.
+#
+# Prerequisites (as openccu-svc):
+#   1. Create a scoped API token in occulited (one-time):
+#        mkdir -p ~/config/logic ~/logic-data
+#        podman exec openccu-occulited occulited token create \
+#          --name logic \
+#          --scopes rpc:admin,meta:read,meta:write,meta:interface,regadom:read,system:read \
+#          > ~/config/logic/token
+#        chmod 0600 ~/config/logic/token
+#   2. Copy this unit and restart openccu.service:
+#        cp /opt/rootless-stack/openccu-lite/quadlet/optional/openccu-logic.container \
+#           ~/.config/containers/systemd/
+#        systemctl --user daemon-reload && systemctl --user restart openccu.service
+#   3. Proxy /addons/logic* -> 127.0.0.1:8301 in your Caddyfile (see config/Caddyfile.example).
+
+[Unit]
+Description=openccu-lite: optional Logic engine (programs & system variables)
+PartOf=openccu.service
+Before=openccu.service
+After=network-online.target openccu-occulited.service
+Wants=network-online.target openccu-occulited.service
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-logic:1
+AutoUpdate=registry
+ContainerName=openccu-logic
+Network=host
+User=65532
+Group=65532
+UserNS=keep-id:uid=65532,gid=65532
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+EnvironmentFile=%h/config/env
+Volume=%h/data:/usr/local:z
+Volume=%h/logic-data:/var/lib/logic:z
+Volume=%h/config/logic:/etc/openccu-logic:ro,z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=32m
+Exec=-www /app/www -addon-dir /var/lib/logic -system http://127.0.0.1:8183 -web http://127.0.0.1:8183 -token-file /etc/openccu-logic/token
+StopTimeout=15
+
+[Service]
+MemoryMax=256M
+Restart=always
+RestartSec=3
+TimeoutStartSec=60
+TimeoutStopSec=30
+
+[Install]
+WantedBy=openccu.service

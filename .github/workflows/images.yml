@@ -170,3 +170,71 @@ jobs:
       contents: read
       packages: write
       id-token: write
+
+  meta-logic:
+    runs-on: ubuntu-26.04
+    outputs:
+      tags: ${{ steps.tags.outputs.tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Derive release and floating tags from Dockerfile LOGIC_VERSION
+        id: tags
+        run: |
+          ver=$(sed -n 's/^ARG LOGIC_VERSION=//p' dockerfiles/openccu-logic/Dockerfile | head -n 1)
+          if [ -z "$ver" ]; then
+            echo "ERROR: ARG LOGIC_VERSION not found in Dockerfile" >&2
+            exit 1
+          fi
+          case "$ver" in
+            *-*)
+              major=${ver%%.*}
+              printf 'tags=["%s","%s"]\n' "$ver" "$major" >> "$GITHUB_OUTPUT"
+              ;;
+            *.*.*)
+              major=${ver%%.*}
+              minor=${ver%.*}
+              printf 'tags=["%s","%s","%s"]\n' "$ver" "$minor" "$major" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              printf 'tags=["%s"]\n' "$ver" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+  build-logic:
+    uses: rootless-stack/.github/.github/workflows/build-image.yml@main
+    with:
+      image: openccu-logic
+      context: .
+      file: dockerfiles/openccu-logic/Dockerfile
+      submodules: true
+      arches: amd64 arm64 armv7
+      no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
+      validate: tests/validate.sh
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: write
+
+  promote-logic:
+    needs: [meta-logic, build-logic]
+    if: ${{ github.ref == 'refs/heads/main' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.meta-logic.outputs.tags) }}
+    uses: rootless-stack/.github/.github/workflows/promote-image.yml@main
+    with:
+      image: openccu-logic
+      tag: ${{ matrix.tag }}
+      resign: ${{ inputs.resign || false }}
+    secrets:
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write

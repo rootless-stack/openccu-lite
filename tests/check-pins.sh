@@ -6,6 +6,7 @@ set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 df_lite="$repo/dockerfiles/openccu-lite/Dockerfile"
 df_loom="$repo/dockerfiles/openccu-loom/Dockerfile"
+df_logic="$repo/dockerfiles/openccu-logic/Dockerfile"
 
 arg_val() {
     sed -n "s/^ARG $2=//p" "$1" | head -n 1
@@ -24,6 +25,7 @@ occ_commit=$(git -C "$repo/vendor/occulited" rev-parse HEAD)
 pivccu_tag=$(git -C "$repo/vendor/pivccu" describe --tags --exact-match)
 hmcfgusb_commit=$(git -C "$repo/vendor/hmcfgusb" rev-parse HEAD)
 loom_tag=$(git -C "$repo/vendor/openccu-loom" describe --tags --exact-match)
+logic_tag=$(git -C "$repo/vendor/lite-addon-logic" describe --tags --exact-match)
 
 lite_ver=$(sed -n 's/^VERSION=//p' "$repo/vendor/openccu-lite/LITE-VERSION" | head -n 1)
 base_compat=$(sed -n 's/^BASE=//p' "$repo/vendor/openccu-lite/LITE-VERSION" | head -n 1)
@@ -38,3 +40,4 @@ check_eq OPENCCU_BASE_VERSION "$(arg_val "$df_lite" OPENCCU_BASE_VERSION)" "$bas
 check_eq PIVCCU_SUBMODULE     "$pivccu_tag"                                "$want_pivccu"
 check_eq HMCFGUSB_SUBMODULE   "$hmcfgusb_commit"                           "$want_hmcfgusb"
 check_eq LOOM_VERSION         "v$(arg_val "$df_loom" LOOM_VERSION)"        "$loom_tag"
+check_eq LOGIC_VERSION        "v$(arg_val "$df_logic" LOGIC_VERSION)"      "$logic_tag"

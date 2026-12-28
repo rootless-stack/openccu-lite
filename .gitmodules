@@ -25,3 +25,4 @@
 [submodule "vendor/lite-addon-logic"]
 	path = vendor/lite-addon-logic
 	url = https://git.openccu-lite.de/openccu-lite/lite-addon-logic.git
+	shallow = true
