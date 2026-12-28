@@ -1,0 +1,6 @@
+# Optional drop-in for hosts without /dev/raw-uart (LAN-gateway-only,
+# radioless VirtualDevices, or experimental bmcond mode).
+# Copy to ~/.config/containers/systemd/openccu-radio-init.container.d/radioless.conf
+
+[Container]
+AddDevice=

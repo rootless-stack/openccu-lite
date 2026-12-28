@@ -1,0 +1,18 @@
+# Optional experimental drop-in: driverless HmIP via bmcond (no host DKMS).
+# Copy to ~/.config/containers/systemd/openccu-hmipserver.container.d/bmcond.conf
+# (also install openccu-radio-init-radioless.conf.example so radio-init does
+# not require /dev/raw-uart).
+#
+# Supported HmIP-only targets:
+#   HB-RF-ETH (no host devices):   Environment=BMCOND_ARGS=-E 192.0.2.50
+#   HmIP-RFUSB (USB passthrough):  Environment=BMCOND_ARGS=-U 1b1f:c020
+#                                  AddDevice=/dev/bus/usb:/dev/bus/usb
+
+[Unit]
+ConditionPathExists=
+
+[Container]
+AddDevice=
+Environment=BMCOND_ARGS=-E 192.0.2.50
+# Uncomment for HmIP-RFUSB / HB-RF-USB(-2) over libusb:
+# AddDevice=/dev/bus/usb:/dev/bus/usb

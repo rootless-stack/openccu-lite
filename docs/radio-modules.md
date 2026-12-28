@@ -102,3 +102,15 @@ If the host has no `/dev/raw-uart` or `/dev/eq3loop` device:
 ### BidCoS LAN-Gateway Mode (`/usr/local/HMLGW`)
 
 To run this host as a BidCoS LAN gateway for another CCU, create the empty marker file `data/HMLGW` (mounted at `/usr/local/HMLGW`) and restart the stack (with `--profile langw` in Docker Compose). `openccu-radio-init` will enable `multimacd` and `hmlangw` only, leaving `rfd`, `hmipserver`, and `hs485d` disabled.
+
+### Experimental: Driverless HmIP via `bmcond` (No Host DKMS)
+
+On hosts where installing `pivccu-modules-dkms` is not possible (for example Synology/TrueNAS, immutable Linux, or managed Docker hosts), the image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) as an **experimental** userspace transport for **HmIP-only** setups (`HB-RF-ETH` over UDP or `HmIP-RFUSB` / `HB-RF-USB(-2)` over `libusb`).
+
+- **Limitations:** HmIP-only (dual-protocol BidCoS-RF + HmIP-RF on one module still requires `multimacd` + `eq3_char_loop`), no `HM-MOD-RPI-PCB`, no Raspberry Pi GPIO reset pin, and not yet long-term soak-tested with `HMIPServer.jar`.
+- **Security:** `run-hmipserver.sh` forces `BMCOND_API_BIND=127.0.0.1` so `bmcond`'s unauthenticated `:9126` admin/flash API never binds to `0.0.0.0`.
+- **Quadlet drop-ins:** copy [quadlet/drop-ins/openccu-radio-init-radioless.conf.example](../quadlet/drop-ins/openccu-radio-init-radioless.conf.example) and [quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example](../quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example) into `~/.config/containers/systemd/openccu-{radio-init,hmipserver}.container.d/`, set `BMCOND_ARGS`, and restart `openccu.service`.
+- **Docker Compose:** layer [compose.bmcond.example.yml](../compose.bmcond.example.yml) on top of `docker-compose.yml`:
+  ```sh
+  BMCOND_ARGS="-E 192.0.2.50" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+  ```

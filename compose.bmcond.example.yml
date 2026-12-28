@@ -1,0 +1,27 @@
+# Optional Docker Compose override for experimental driverless HmIP via bmcond
+# (no host DKMS kernel modules required).
+#
+# Usage:
+#   BMCOND_ARGS="-E 192.0.2.50" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+#   # or for HmIP-RFUSB (add /dev/bus/usb device below):
+#   BMCOND_ARGS="-U 1b1f:c020" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+
+services:
+  radio-init:
+    devices: !reset []
+
+  multimacd:
+    profiles: ["disabled"]
+
+  rfd:
+    devices: !reset []
+
+  hmipserver:
+    devices: !reset []
+    # Uncomment for HmIP-RFUSB / HB-RF-USB(-2) over libusb:
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
+    environment:
+      TZ: "${TZ:-Europe/Berlin}"
+      BMCOND_ARGS: "${BMCOND_ARGS:--E 192.0.2.50}"
+      BMCOND_API_BIND: "127.0.0.1"

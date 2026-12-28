@@ -31,6 +31,7 @@ run_check "$ref" sh -eu -c '
     for bin in \
         /usr/bin/occulited \
         /usr/bin/flash-hmcfgusb \
+        /usr/bin/busmatic-concentrator \
         /sbin/reboot \
         /bin/detect_radio_module \
         /bin/multimacd \
@@ -99,6 +100,7 @@ run_check "$ref" sh -eu -c '
         /bin/crypttool \
         /bin/SetInterfaceClock \
         /usr/bin/flash-hmcfgusb \
+        /usr/bin/busmatic-concentrator \
         /usr/lib/openccu-lite/libbindlo.so \
         /usr/lib/openccu-lite/libNRJavaSerial.so \
         /usr/lib/openccu-lite/tclrega.so \

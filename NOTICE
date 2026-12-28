@@ -16,6 +16,10 @@ Licences
   (https://git.openccu-lite.de/openccu-lite/occulited, Copyright Sebastian Raff),
   compiled from source into the published container image, is licensed under
   the GNU General Public License v3.0 only (GPL-3.0-only).
+- The optional userspace radio transport bmcond
+  (https://github.com/tostmann/bmcond, Copyright Dirk Tostmann), compiled from
+  source into the published container image, is licensed under the GNU General
+  Public License v2.0 or later (GPL-2.0-or-later).
 - eQ-3's OCCU software (multimacd, rfd, hs485d, hs485dLoader, HMIPServer.jar,
   HMServer.jar, ESHBridge.jar, hmip-copro-update.jar, eq3configcmd, crypttool,
   SetInterfaceClock, and firmware files) is fetched at image build time from

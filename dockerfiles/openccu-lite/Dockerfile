@@ -11,6 +11,7 @@ ARG OPENCCU_LITE_COMMIT=adaa93a3d46c0941da119a7010ffd7b9880714b7
 ARG OPENCCU_BASE_VERSION=v3.0.2
 ARG PIVCCU_VERSION=v3.0.2
 ARG HMCFGUSB_VERSION=715728607ae77bebf3ac50fdbdb46639551995e4
+ARG BMCOND_VERSION=0734b98130b885f7a2f3acaaa9bac7a95e41fb8e
 ARG LITE_VERSION=3.0.2
 ARG BASE_VERSION=3.89.16
 
@@ -43,6 +44,7 @@ ARG OPENCCU_LITE_COMMIT
 ARG OPENCCU_BASE_VERSION
 ARG PIVCCU_VERSION
 ARG HMCFGUSB_VERSION
+ARG BMCOND_VERSION
 
 # hadolint ignore=DL3008
 RUN apt-get update && \
@@ -51,6 +53,7 @@ RUN apt-get update && \
       ca-certificates \
       cmake \
       git \
+      libcjson-dev \
       libssl-dev \
       libusb-1.0-0-dev \
       pkg-config \
@@ -89,6 +92,14 @@ RUN git init -q /src/hmcfgusb && \
     make -C /src/hmcfgusb CC=gcc \
       CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" flash-hmcfgusb && \
     install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
+
+# 3b. bmcond (optional driverless userspace HmIP transport for HB-RF-ETH / USB)
+RUN git init -q /src/bmcond && \
+    git -C /src/bmcond remote add origin https://github.com/tostmann/bmcond.git && \
+    git -C /src/bmcond fetch --depth 1 origin "${BMCOND_VERSION}" && \
+    git -C /src/bmcond checkout -q FETCH_HEAD && \
+    make -C /src/bmcond concentrator && \
+    install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator
 
 # 4. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw
 RUN git init -q /src/openccu-lite && \
@@ -172,6 +183,7 @@ RUN apt-get update && \
       ca-certificates \
       curl \
       iproute2 \
+      libcjson1 \
       libssl3t64 \
       libusb-1.0-0 \
       openjdk-21-jre-headless \
@@ -209,6 +221,7 @@ COPY --from=native-builder /out/lib/libNRJavaSerial.so /usr/lib/openccu-lite/lib
 COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
+COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
 COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
 
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
@@ -245,7 +258,7 @@ RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
     ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \
     ldconfig && \
-    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /sbin/reboot \
+    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /sbin/reboot \
       /bin/detect_radio_module /bin/hmlangw \
       /bin/multimacd /bin/rfd /bin/hs485d /bin/hs485dLoader \
       /bin/eq3configcmd /bin/crypttool /bin/SetInterfaceClock \
