@@ -86,6 +86,7 @@ jobs:
           git checkout -B "$branch"
           git add vendor/openccu-lite vendor/occulited vendor/pivccu vendor/hmcfgusb dockerfiles/openccu-lite/Dockerfile
           git commit -m "chore(deps): sync upstream openccu-lite ${LITE_VER}"
+          git fetch origin "$branch" 2>/dev/null || true
           git push --force-with-lease origin "$branch"
           if ! gh pr view "$branch" >/dev/null 2>&1; then
             gh pr create \
