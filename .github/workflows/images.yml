@@ -67,8 +67,9 @@ jobs:
     with:
       image: openccu-lite
       context: dockerfiles/openccu-lite
+      arches: amd64 arm64 armv7
       no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
-      # Runs on each architecture (amd64 and arm64) before candidate push.
+      # Runs on each architecture (amd64, arm64, armv7) before candidate push.
       validate: tests/validate.sh
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}

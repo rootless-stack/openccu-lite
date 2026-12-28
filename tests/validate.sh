@@ -1,7 +1,7 @@
 #!/bin/sh
 # validate.sh <image> <local ref> — per-arch pre-push validation for
 # ghcr.io/rootless-stack/openccu-lite (called by rootless-stack/.github
-# build-image.yml on both linux/amd64 and linux/arm64 before promotion).
+# build-image.yml on linux/amd64, linux/arm64, and linux/arm/v7 before promotion).
 set -eu
 
 image=$1

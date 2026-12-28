@@ -5,7 +5,7 @@
 [![upstream-submodules](https://github.com/rootless-stack/openccu-lite/actions/workflows/upstream-submodules.yml/badge.svg)](https://github.com/rootless-stack/openccu-lite/actions/workflows/upstream-submodules.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Rootless, multi-architecture (`linux/amd64` & `linux/arm64`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a lean Homematic & Homematic IP central unit without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged` container.
+Rootless, multi-architecture (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a lean Homematic & Homematic IP central unit without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged` container.
 
 - **Container image:** [`ghcr.io/rootless-stack/openccu-lite:3`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) (floating `:3` major tag, `:3.0` minor tag, and exact release tags such as `:3.0.2`)
 - **Deployment files:** [Podman Quadlets](quadlet/) ([openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml)
