@@ -1,0 +1,6 @@
+# Optional: install to /etc/modprobe.d/hb_rf_eth.conf when using an HB-RF-ETH
+# Ethernet radio carrier. Rootless containers cannot modprobe or write sysfs,
+# so the host kernel module establishes the connection at boot.
+#
+# Replace 192.0.2.50 with your HB-RF-ETH IPv4 address:
+options hb_rf_eth connect=192.0.2.50 autoreconnect=1
