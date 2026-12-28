@@ -16,12 +16,21 @@ on:
       - .gitmodules
       - tests/validate.sh
       - .github/workflows/images.yml
-  # Nightly cold rebuild: picks up Debian security fixes. Promote publishes
-  # only when the image content changed.
+  # Nightly cold rebuild: picks up Debian/Alpine security fixes. Promote
+  # publishes only when the image content changed.
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
     inputs:
+      image:
+        description: Which image(s) to rebuild
+        type: choice
+        default: all
+        options:
+          - all
+          - openccu-lite
+          - openccu-loom
+          - openccu-logic
       no-cache:
         description: Rebuild cold, like the nightly run (an urgent package fix)
         type: boolean
@@ -35,38 +44,109 @@ permissions:
   contents: read
 
 jobs:
-  meta:
+  plan:
     runs-on: ubuntu-26.04
     outputs:
-      tags: ${{ steps.tags.outputs.tags }}
+      lite: ${{ steps.detect.outputs.lite }}
+      loom: ${{ steps.detect.outputs.loom }}
+      logic: ${{ steps.detect.outputs.logic }}
+      lite_tags: ${{ steps.tags.outputs.lite_tags }}
+      loom_tags: ${{ steps.tags.outputs.loom_tags }}
+      logic_tags: ${{ steps.tags.outputs.logic_tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Derive release and floating tags from Dockerfile LITE_VERSION
+          fetch-depth: 0
+
+      - name: Detect which images need a build
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TARGET_IMAGE: ${{ inputs.image || 'all' }}
+        run: |
+          set -euo pipefail
+          lite=false
+          loom=false
+          logic=false
+
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            lite=true; loom=true; logic=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$TARGET_IMAGE" in
+              all)           lite=true; loom=true; logic=true ;;
+              openccu-lite)  lite=true ;;
+              openccu-loom)  loom=true ;;
+              openccu-logic) logic=true ;;
+            esac
+          else
+            if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+              base="$PR_BASE_SHA"
+            else
+              base="$BEFORE_SHA"
+            fi
+
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              lite=true; loom=true; logic=true
+            else
+              while IFS= read -r f; do
+                case "$f" in
+                  .github/workflows/images.yml|tests/validate.sh|.gitmodules)
+                    lite=true; loom=true; logic=true ;;
+                  dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
+                    lite=true ;;
+                  dockerfiles/openccu-loom/*|vendor/openccu-loom|vendor/openccu-loom/*)
+                    loom=true ;;
+                  dockerfiles/openccu-logic/*|vendor/lite-addon-logic|vendor/lite-addon-logic/*)
+                    logic=true ;;
+                esac
+              done < <(git diff --name-only "$base" HEAD)
+            fi
+          fi
+
+          printf 'lite=%s\nloom=%s\nlogic=%s\n' "$lite" "$loom" "$logic" >> "$GITHUB_OUTPUT"
+          echo "Build plan: openccu-lite=${lite}, openccu-loom=${loom}, openccu-logic=${logic}"
+
+      - name: Derive release and floating tags from Dockerfiles
         id: tags
         run: |
-          ver=$(sed -n 's/^ARG LITE_VERSION=//p' dockerfiles/openccu-lite/Dockerfile | head -n 1)
-          if [ -z "$ver" ]; then
-            echo "ERROR: ARG LITE_VERSION not found in Dockerfile" >&2
-            exit 1
-          fi
-          case "$ver" in
-            *-*)
-              # Prereleases publish only their exact version tag.
-              printf 'tags=["%s"]\n' "$ver" >> "$GITHUB_OUTPUT"
-              ;;
-            *.*.*)
-              major=${ver%%.*}
-              minor=${ver%.*}
-              printf 'tags=["%s","%s","%s"]\n' "$ver" "$minor" "$major" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              printf 'tags=["%s"]\n' "$ver" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
+          set -euo pipefail
+          emit_tags() {
+            name=$1 df=$2 arg=$3 prerelease_major=$4
+            ver=$(sed -n "s/^ARG ${arg}=//p" "$df" | head -n 1)
+            if [ -z "$ver" ]; then
+              echo "ERROR: ARG ${arg} not found in ${df}" >&2
+              exit 1
+            fi
+            case "$ver" in
+              *-*)
+                if [ "$prerelease_major" = "true" ]; then
+                  major=${ver%%.*}
+                  printf '%s=["%s","%s"]\n' "$name" "$ver" "$major" >> "$GITHUB_OUTPUT"
+                else
+                  printf '%s=["%s"]\n' "$name" "$ver" >> "$GITHUB_OUTPUT"
+                fi
+                ;;
+              *.*.*)
+                major=${ver%%.*}
+                minor=${ver%.*}
+                printf '%s=["%s","%s","%s"]\n' "$name" "$ver" "$minor" "$major" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                printf '%s=["%s"]\n' "$name" "$ver" >> "$GITHUB_OUTPUT"
+                ;;
+            esac
+          }
+
+          emit_tags lite_tags  dockerfiles/openccu-lite/Dockerfile  LITE_VERSION  false
+          emit_tags loom_tags  dockerfiles/openccu-loom/Dockerfile  LOOM_VERSION  false
+          emit_tags logic_tags dockerfiles/openccu-logic/Dockerfile LOGIC_VERSION true
 
   build:
+    needs: [plan]
+    if: ${{ needs.plan.outputs.lite == 'true' }}
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
       image: openccu-lite
@@ -85,12 +165,12 @@ jobs:
       packages: write
 
   promote:
-    needs: [meta, build]
-    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [plan, build]
+    if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.lite == 'true' }}
     strategy:
       fail-fast: false
       matrix:
-        tag: ${{ fromJSON(needs.meta.outputs.tags) }}
+        tag: ${{ fromJSON(needs.plan.outputs.lite_tags) }}
     uses: rootless-stack/.github/.github/workflows/promote-image.yml@main
     with:
       image: openccu-lite
@@ -104,37 +184,9 @@ jobs:
       packages: write
       id-token: write
 
-  meta-loom:
-    runs-on: ubuntu-26.04
-    outputs:
-      tags: ${{ steps.tags.outputs.tags }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Derive release and floating tags from Dockerfile LOOM_VERSION
-        id: tags
-        run: |
-          ver=$(sed -n 's/^ARG LOOM_VERSION=//p' dockerfiles/openccu-loom/Dockerfile | head -n 1)
-          if [ -z "$ver" ]; then
-            echo "ERROR: ARG LOOM_VERSION not found in Dockerfile" >&2
-            exit 1
-          fi
-          case "$ver" in
-            *-*)
-              printf 'tags=["%s"]\n' "$ver" >> "$GITHUB_OUTPUT"
-              ;;
-            *.*.*)
-              major=${ver%%.*}
-              minor=${ver%.*}
-              printf 'tags=["%s","%s","%s"]\n' "$ver" "$minor" "$major" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              printf 'tags=["%s"]\n' "$ver" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
-
   build-loom:
+    needs: [plan]
+    if: ${{ needs.plan.outputs.loom == 'true' }}
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
       image: openccu-loom
@@ -152,12 +204,12 @@ jobs:
       packages: write
 
   promote-loom:
-    needs: [meta-loom, build-loom]
-    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [plan, build-loom]
+    if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.loom == 'true' }}
     strategy:
       fail-fast: false
       matrix:
-        tag: ${{ fromJSON(needs.meta-loom.outputs.tags) }}
+        tag: ${{ fromJSON(needs.plan.outputs.loom_tags) }}
     uses: rootless-stack/.github/.github/workflows/promote-image.yml@main
     with:
       image: openccu-loom
@@ -171,38 +223,9 @@ jobs:
       packages: write
       id-token: write
 
-  meta-logic:
-    runs-on: ubuntu-26.04
-    outputs:
-      tags: ${{ steps.tags.outputs.tags }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Derive release and floating tags from Dockerfile LOGIC_VERSION
-        id: tags
-        run: |
-          ver=$(sed -n 's/^ARG LOGIC_VERSION=//p' dockerfiles/openccu-logic/Dockerfile | head -n 1)
-          if [ -z "$ver" ]; then
-            echo "ERROR: ARG LOGIC_VERSION not found in Dockerfile" >&2
-            exit 1
-          fi
-          case "$ver" in
-            *-*)
-              major=${ver%%.*}
-              printf 'tags=["%s","%s"]\n' "$ver" "$major" >> "$GITHUB_OUTPUT"
-              ;;
-            *.*.*)
-              major=${ver%%.*}
-              minor=${ver%.*}
-              printf 'tags=["%s","%s","%s"]\n' "$ver" "$minor" "$major" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              printf 'tags=["%s"]\n' "$ver" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
-
   build-logic:
+    needs: [plan]
+    if: ${{ needs.plan.outputs.logic == 'true' }}
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
       image: openccu-logic
@@ -220,12 +243,12 @@ jobs:
       packages: write
 
   promote-logic:
-    needs: [meta-logic, build-logic]
-    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [plan, build-logic]
+    if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.logic == 'true' }}
     strategy:
       fail-fast: false
       matrix:
-        tag: ${{ fromJSON(needs.meta-logic.outputs.tags) }}
+        tag: ${{ fromJSON(needs.plan.outputs.logic_tags) }}
     uses: rootless-stack/.github/.github/workflows/promote-image.yml@main
     with:
       image: openccu-logic
