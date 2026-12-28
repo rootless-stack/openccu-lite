@@ -1,0 +1,37 @@
+rootless-stack / openccu-lite
+Copyright 2026 Arne Fahrenwalde
+
+This product includes software developed by the rootless-stack
+contributors (https://github.com/rootless-stack).
+
+Licences
+--------
+
+- Everything authored in this repository (Dockerfiles, wrapper scripts,
+  Quadlet units, Docker Compose definitions, host configuration files,
+  and documentation) is licensed under the Apache License 2.0 (LICENSE).
+- Upstream openccu-lite (https://git.openccu-lite.de/openccu-lite/openccu-lite)
+  is licensed under the Apache License 2.0.
+- The system service occulited
+  (https://git.openccu-lite.de/openccu-lite/occulited, Copyright Sebastian Raff),
+  compiled from source into the published container image, is licensed under
+  the GNU General Public License v3.0 only (GPL-3.0-only).
+- eQ-3's OCCU software (multimacd, rfd, hs485d, hs485dLoader, HMIPServer.jar,
+  HMServer.jar, ESHBridge.jar, hmip-copro-update.jar, eq3configcmd, crypttool,
+  SetInterfaceClock, and firmware files) is fetched at image build time from
+  OpenCCU-Base under the Homematic Software License (HMSL) 2.0. This
+  repository contains no eQ-3 binaries.
+
+Modified eQ-3 files (HMSL 2.0, section 3.2 b)
+---------------------------------------------
+
+The published container image includes modified eQ-3 files sourced from
+vendor/openccu-lite (buildroot-external/overlay/lite/), redistributed under
+the HMSL 2.0 like the originals:
+
+- opt/HMServer/pages/GroupListPage.ftl — heating group list as JSON for occulited
+- opt/HMServer/pages/GroupEditPage.ftl — group editor model as JSON for occulited
+- opt/HMServer/pages/GroupChooseDialog.ftl — joinable groups as JSON for occulited
+- opt/HMServer/pages/GroupConfigureDialog.ftl — pending group members as JSON
+- etc/config_templates/rfd.conf — loopback-only listener, syslog logging
+- etc/config_templates/log4j2.xml — container stdout/journal appender
