@@ -1,0 +1,38 @@
+[Unit]
+Description=openccu-lite: radio hardware detection and config render
+PartOf=openccu.service
+Before=openccu.service openccu-multimacd.service openccu-rfd.service openccu-hmipserver.service openccu-hs485d.service openccu-hmlangw.service openccu-occulited.service
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-lite:3.0
+AutoUpdate=registry
+ContainerName=openccu-radio-init
+Network=host
+User=1000
+Group=1000
+UserNS=keep-id:uid=1000,gid=1000
+GroupAdd=keep-groups
+Annotation=run.oci.keep_original_groups=1
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+Memory=128m
+EnvironmentFile=-%h/config/env
+AddDevice=/dev/raw-uart:/dev/raw-uart
+Volume=%h/data:/usr/local:z
+Volume=%t/openccu-lite/run:/run/occulite:z
+Volume=%t/openccu-lite/var:/var:z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=32m
+Exec=/usr/libexec/openccu-lite/run-radio-init.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/mkdir -p %t/openccu-lite/run %t/openccu-lite/var
+TimeoutStartSec=180
+
+[Install]
+WantedBy=openccu.service

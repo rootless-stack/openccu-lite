@@ -1,0 +1,48 @@
+[Unit]
+Description=openccu-lite: system service and web UI (occulited)
+PartOf=openccu.service
+Before=openccu.service
+After=network-online.target openccu-radio-init.service
+Wants=network-online.target
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-lite:3.0
+AutoUpdate=registry
+ContainerName=openccu-occulited
+Network=host
+User=1000
+Group=1000
+UserNS=keep-id:uid=1000,gid=1000
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+Memory=256m
+EnvironmentFile=-%h/config/env
+Volume=%h/data:/usr/local:z
+Volume=%t/openccu-lite/run:/run/occulite:z
+Volume=%t/openccu-lite/var:/var:z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=32m
+Exec=/usr/libexec/openccu-lite/run-occulited.sh
+HealthCmd=["curl", "-fsS", "-m", "5", "-o", "/dev/null", "http://127.0.0.1:8183/api/meta/v1/version"]
+HealthStartupCmd=["curl", "-fsS", "-m", "5", "-o", "/dev/null", "http://127.0.0.1:8183/api/meta/v1/version"]
+HealthStartupInterval=3s
+HealthStartupSuccess=1
+HealthStartupRetries=0
+HealthStartupTimeout=5s
+HealthInterval=60s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=30s
+Notify=healthy
+HealthOnFailure=kill
+StopTimeout=15
+
+[Service]
+Restart=always
+RestartSec=3
+TimeoutStartSec=120
+TimeoutStopSec=30
+
+[Install]
+WantedBy=openccu.service

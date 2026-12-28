@@ -1,0 +1,55 @@
+[Unit]
+Description=openccu-lite: HmIP, HmIP-Wired, and VirtualDevices (hmipserver)
+PartOf=openccu.service openccu-multimacd.service
+Before=openccu.service
+After=network-online.target openccu-radio-init.service openccu-multimacd.service
+Wants=network-online.target
+ConditionPathExists=%t/openccu-lite/run/radio/hmipserver.enabled
+ConditionPathExists=!%t/openccu-lite/run/radio/hmipserver.fatal
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-lite:3.0
+AutoUpdate=registry
+ContainerName=openccu-hmipserver
+Network=host
+User=1000
+Group=1000
+UserNS=keep-id:uid=1000,gid=1000
+GroupAdd=keep-groups
+Annotation=run.oci.keep_original_groups=1
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+Memory=768m
+EnvironmentFile=-%h/config/env
+AddDevice=/dev/mmd_hmip:/dev/mmd_hmip
+Volume=%h/data:/usr/local:z
+Volume=%t/openccu-lite/run:/run/occulite:z
+Volume=%t/openccu-lite/var:/var:z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=64m
+Tmpfs=/run/lock:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=4m
+Exec=/usr/libexec/openccu-lite/run-hmipserver.sh
+HealthCmd=["test", "-e", "/var/status/HMServerStarted"]
+HealthStartupCmd=["test", "-e", "/var/status/HMServerStarted"]
+HealthStartupInterval=3s
+HealthStartupSuccess=1
+HealthStartupRetries=0
+HealthStartupTimeout=5s
+HealthInterval=60s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=180s
+Notify=healthy
+HealthOnFailure=kill
+StopTimeout=30
+
+[Service]
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=300
+TimeoutStopSec=60
+
+[Install]
+WantedBy=openccu.service

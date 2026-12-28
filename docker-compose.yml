@@ -1,0 +1,208 @@
+# Docker Compose deployment for rootless-stack/openccu-lite.
+#
+# Copy config/env.example to .env, set OPENCCU_UID / OPENCCU_GID / OPENCCU_RADIO_GID
+# to match your unprivileged openccu-svc host user, and run:
+#   docker compose up -d
+#
+# Daemons disabled by the detected radio plan exit 0 cleanly and stay stopped
+# under `restart: on-failure`. See docs/radio-modules.md for USB/HB-RF/radioless
+# device overrides (compose.override.yml).
+
+x-common: &common
+  image: "${OPENCCU_IMAGE:-ghcr.io/rootless-stack/openccu-lite:3.0}"
+  user: "${OPENCCU_UID:-1000}:${OPENCCU_GID:-1000}"
+  group_add:
+    - "${OPENCCU_RADIO_GID:-1000}"
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    TZ: "${TZ:-Europe/Berlin}"
+
+services:
+  radio-init:
+    <<: *common
+    container_name: openccu-radio-init
+    network_mode: host
+    restart: "no"
+    devices:
+      - "${OPENCCU_RAW_UART:-/dev/raw-uart}:${OPENCCU_RAW_UART:-/dev/raw-uart}"
+    volumes:
+      - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
+      - openccu-run:/run/occulite
+      - openccu-var:/var
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    command: ["/usr/libexec/openccu-lite/run-radio-init.sh"]
+
+  multimacd:
+    <<: *common
+    container_name: openccu-multimacd
+    network_mode: none
+    restart: on-failure
+    depends_on:
+      radio-init:
+        condition: service_completed_successfully
+    devices:
+      - "${OPENCCU_RAW_UART:-/dev/raw-uart}:${OPENCCU_RAW_UART:-/dev/raw-uart}"
+      - /dev/eq3loop:/dev/eq3loop
+    volumes:
+      - openccu-run:/run/occulite:ro
+      - openccu-var:/var
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+    ulimits:
+      nofile:
+        soft: 1000
+        hard: 1000
+      rtprio:
+        soft: 99
+        hard: 99
+    command: ["/usr/libexec/openccu-lite/run-multimacd.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q multimacd /proc/1/cmdline && test -c /dev/mmd_hmip && test -c /dev/mmd_bidcos"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  rfd:
+    <<: *common
+    container_name: openccu-rfd
+    network_mode: host
+    restart: on-failure
+    depends_on:
+      radio-init:
+        condition: service_completed_successfully
+      multimacd:
+        condition: service_started
+    devices:
+      - /dev/mmd_bidcos:/dev/mmd_bidcos
+    volumes:
+      - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
+      - openccu-run:/run/occulite:ro
+      - openccu-var:/var
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+    command: ["/usr/libexec/openccu-lite/run-rfd.sh"]
+    healthcheck:
+      test: ["CMD", "grep", "-q", "rfd", "/proc/1/cmdline"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  hmipserver:
+    <<: *common
+    container_name: openccu-hmipserver
+    network_mode: host
+    restart: on-failure
+    depends_on:
+      radio-init:
+        condition: service_completed_successfully
+      multimacd:
+        condition: service_started
+    devices:
+      - /dev/mmd_hmip:/dev/mmd_hmip
+    volumes:
+      - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
+      - openccu-run:/run/occulite
+      - openccu-var:/var
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+      - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m
+    command: ["/usr/libexec/openccu-lite/run-hmipserver.sh"]
+    healthcheck:
+      test: ["CMD", "test", "-e", "/var/status/HMServerStarted"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+
+  hs485d:
+    <<: *common
+    container_name: openccu-hs485d
+    network_mode: host
+    restart: on-failure
+    depends_on:
+      radio-init:
+        condition: service_completed_successfully
+    volumes:
+      - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
+      - openccu-run:/run/occulite:ro
+      - openccu-var:/var
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+      - /run/hs485d:rw,noexec,nosuid,nodev,mode=0750,size=8m
+    command: ["/usr/libexec/openccu-lite/run-hs485d.sh"]
+    healthcheck:
+      test: ["CMD", "pgrep", "-x", "hs485d"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  hmlangw:
+    <<: *common
+    profiles: ["langw"]
+    container_name: openccu-hmlangw
+    network_mode: host
+    restart: on-failure
+    depends_on:
+      radio-init:
+        condition: service_completed_successfully
+      multimacd:
+        condition: service_started
+    devices:
+      - /dev/mmd_bidcos:/dev/mmd_bidcos
+    volumes:
+      - openccu-run:/run/occulite:ro
+      - openccu-var:/var
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=8m
+    command: ["/usr/libexec/openccu-lite/run-hmlangw.sh"]
+    healthcheck:
+      test: ["CMD", "grep", "-q", "hmlangw", "/proc/1/cmdline"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  occulited:
+    <<: *common
+    container_name: openccu-occulited
+    network_mode: host
+    restart: always
+    depends_on:
+      radio-init:
+        condition: service_completed_successfully
+    environment:
+      TZ: "${TZ:-Europe/Berlin}"
+      OCCULITED_LISTEN: "${OCCULITED_LISTEN:-127.0.0.1:8183}"
+    volumes:
+      - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
+      - openccu-run:/run/occulite
+      - openccu-var:/var
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
+    command: ["/usr/libexec/openccu-lite/run-occulited.sh"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "-o", "/dev/null", "http://127.0.0.1:8183/api/meta/v1/version"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  openccu-run:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,noexec,nosuid,nodev"
+  openccu-var:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,noexec,nosuid,nodev"

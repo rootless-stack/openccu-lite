@@ -1,0 +1,52 @@
+[Unit]
+Description=openccu-lite: BidCoS-RF interface (rfd)
+PartOf=openccu.service openccu-multimacd.service
+Before=openccu.service
+After=network-online.target openccu-radio-init.service openccu-multimacd.service
+Wants=network-online.target
+ConditionPathExists=%t/openccu-lite/run/radio/rfd.enabled
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-lite:3.0
+AutoUpdate=registry
+ContainerName=openccu-rfd
+Network=host
+User=1000
+Group=1000
+UserNS=keep-id:uid=1000,gid=1000
+GroupAdd=keep-groups
+Annotation=run.oci.keep_original_groups=1
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+Memory=128m
+EnvironmentFile=-%h/config/env
+AddDevice=/dev/mmd_bidcos:/dev/mmd_bidcos
+Volume=%h/data:/usr/local:z
+Volume=%t/openccu-lite/run:/run/occulite:ro,z
+Volume=%t/openccu-lite/var:/var:z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=16m
+Exec=/usr/libexec/openccu-lite/run-rfd.sh
+HealthCmd=["grep", "-q", "rfd", "/proc/1/cmdline"]
+HealthStartupCmd=["grep", "-q", "rfd", "/proc/1/cmdline"]
+HealthStartupInterval=3s
+HealthStartupSuccess=1
+HealthStartupRetries=0
+HealthStartupTimeout=5s
+HealthInterval=60s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=30s
+Notify=healthy
+HealthOnFailure=kill
+StopTimeout=30
+
+[Service]
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=180
+TimeoutStopSec=60
+
+[Install]
+WantedBy=openccu.service

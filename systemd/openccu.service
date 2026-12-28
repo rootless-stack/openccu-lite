@@ -1,0 +1,13 @@
+[Unit]
+Description=rootless-stack: openccu-lite
+# Stack anchor unit. Every container unit is WantedBy=, Before= and PartOf=
+# this unit so `systemctl --user start|stop|restart openccu.service` manages
+# the whole stack while individual container restarts stay isolated.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+
+[Install]
+WantedBy=default.target
