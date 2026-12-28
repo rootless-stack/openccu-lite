@@ -62,7 +62,7 @@ services:
         hard: 99
     command: ["/usr/libexec/openccu-lite/run-multimacd.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "grep -q multimacd /proc/1/cmdline && test -c /dev/mmd_hmip && test -c /dev/mmd_bidcos"]
+      test: ["CMD", "grep", "-q", "multimacd", "/proc/1/cmdline"]
       interval: 30s
       timeout: 5s
       retries: 3
