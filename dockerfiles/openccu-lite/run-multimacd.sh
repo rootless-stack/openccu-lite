@@ -29,6 +29,7 @@ if [ ! -r /var/etc/multimacd.conf ]; then
 fi
 
 # multimacd uses select()/FD_SET(); cap RLIMIT_NOFILE below FD_SETSIZE (1024).
+# shellcheck disable=SC3045
 ulimit -n 1000 2>/dev/null || true
 
 exec /bin/multimacd -f /var/etc/multimacd.conf -l "${LOGLEVEL}" -c

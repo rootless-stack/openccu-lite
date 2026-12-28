@@ -19,12 +19,14 @@ run_check() {
 }
 
 # 1. Verify container user UID/GID matches Quadlet UserNS=keep-id:uid=1000,gid=1000
+# shellcheck disable=SC2016
 run_check "$ref" sh -eu -c '
     test "$(id -u openccu)" = "1000"
     test "$(id -g openccu)" = "1000"
 '
 
 # 2. Verify all multi-radio binaries, JARs, Tcl shims, templates, scripts, and shared libraries
+# shellcheck disable=SC2016
 run_check "$ref" sh -eu -c '
     for bin in \
         /usr/bin/occulited \
@@ -116,6 +118,7 @@ EOF
 '
 
 # 3. Radioless end-to-end smoke test under read-only + DropCapability=ALL
+# shellcheck disable=SC2016
 run_check \
     --read-only \
     --cap-drop=ALL \
