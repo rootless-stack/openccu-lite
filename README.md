@@ -1,6 +1,8 @@
 # rootless-stack / openccu-lite
 
-**Needs:** host radio kernel modules (`pivccu-modules-dkms`) when using local GPIO/USB/`HB-RF-ETH` radio hardware. [rootless-stack/base](https://github.com/rootless-stack/base) is **optional** (only its seccomp profile and optional Sigstore verification files are used by Quadlets; Docker Compose is completely standalone).
+- **Container image:** [`ghcr.io/rootless-stack/openccu-lite:3`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) (`linux/amd64` & `linux/arm64`) — tracks the floating `:3` major tag for automatic updates; minor (`:3.0`) and exact upstream release tags (e.g. `:3.0.2`) are published alongside it.
+- **Deployment files:** [Podman Quadlets](quadlet/) (with [openccu.service](systemd/openccu.service)) and [docker-compose.yml](docker-compose.yml).
+- **Prerequisites:** host radio kernel modules (`pivccu-modules-dkms`) when using local GPIO/USB/`HB-RF-ETH` radio hardware. [rootless-stack/base](https://github.com/rootless-stack/base) is **optional** (only its seccomp profile and optional Sigstore verification files are used by Quadlets; Docker Compose is completely standalone).
 
 Rootless, multi-architecture (`linux/amd64` and `linux/arm64`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a Homematic / Homematic IP CCU without ReGaHSS, running strictly unprivileged with `DropCapability=ALL`, `NoNewPrivileges=true`, read-only root filesystems, and no `--privileged` container or `/sbin/init`.
 
