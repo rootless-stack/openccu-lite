@@ -8,7 +8,7 @@ ConditionPathExists=%t/openccu-lite/run/radio/hmipserver.enabled
 ConditionPathExists=!%t/openccu-lite/run/radio/hmipserver.fatal
 
 [Container]
-Image=ghcr.io/rootless-stack/openccu-lite:3.0
+Image=ghcr.io/rootless-stack/openccu-lite:3
 AutoUpdate=registry
 ContainerName=openccu-hmipserver
 Network=host

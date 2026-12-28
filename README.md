@@ -135,7 +135,7 @@ cp /opt/rootless-stack/base/containers/registries.d/* ~/.config/containers/regis
 Or verify an image manually with `cosign`:
 
 ```sh
-cosign verify ghcr.io/rootless-stack/openccu-lite:3.0 \
+cosign verify ghcr.io/rootless-stack/openccu-lite:3 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity https://github.com/rootless-stack/.github/.github/workflows/promote-image.yml@refs/heads/main \
   --certificate-github-workflow-repository rootless-stack/openccu-lite

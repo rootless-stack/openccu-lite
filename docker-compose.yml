@@ -9,7 +9,7 @@
 # device overrides (compose.override.yml).
 
 x-common: &common
-  image: "${OPENCCU_IMAGE:-ghcr.io/rootless-stack/openccu-lite:3.0}"
+  image: "${OPENCCU_IMAGE:-ghcr.io/rootless-stack/openccu-lite:3}"
   user: "${OPENCCU_UID:-1000}:${OPENCCU_GID:-1000}"
   group_add:
     - "${OPENCCU_RADIO_GID:-1000}"

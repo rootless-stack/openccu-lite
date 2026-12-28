@@ -7,7 +7,7 @@ Wants=network-online.target
 ConditionPathExists=%t/openccu-lite/run/radio/rfd.enabled
 
 [Container]
-Image=ghcr.io/rootless-stack/openccu-lite:3.0
+Image=ghcr.io/rootless-stack/openccu-lite:3
 AutoUpdate=registry
 ContainerName=openccu-rfd
 Network=host

@@ -6,7 +6,7 @@ After=openccu-radio-init.service
 ConditionPathExists=%t/openccu-lite/run/radio/multimacd.enabled
 
 [Container]
-Image=ghcr.io/rootless-stack/openccu-lite:3.0
+Image=ghcr.io/rootless-stack/openccu-lite:3
 AutoUpdate=registry
 ContainerName=openccu-multimacd
 Network=none
