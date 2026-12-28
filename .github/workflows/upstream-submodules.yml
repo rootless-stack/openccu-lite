@@ -1,11 +1,11 @@
-# Weekly check for upstream openccu-lite and occulited releases on
+# Daily check for upstream openccu-lite and occulited releases on
 # git.openccu-lite.de, synchronizing both submodules and Dockerfile ARG pins
 # in a single PR so tests/check-pins.sh stays green.
 name: upstream-submodules
 
 on:
   schedule:
-    - cron: "41 4 * * 1"
+    - cron: "41 4 * * *"
   workflow_dispatch:
 
 permissions:
