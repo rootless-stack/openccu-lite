@@ -1,1 +1,173 @@
-# openccu-lite
+# rootless-stack / openccu-lite
+
+**Needs:** [base](https://github.com/rootless-stack/base) (for Quadlets), host radio kernel modules (`pivccu-modules-dkms`) when using local GPIO/USB/`HB-RF-ETH` radio hardware.
+
+Rootless, multi-architecture (`linux/amd64` and `linux/arm64`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a Homematic / Homematic IP CCU without ReGaHSS, running strictly unprivileged with `DropCapability=ALL`, `NoNewPrivileges=true`, read-only root filesystems, and no `--privileged` container or `/sbin/init`.
+
+Supports **all Homematic radio families**: Homematic IP (`HmIP-RF`), Homematic IP Wired (`HmIP-Wired` via `HmIPW-DRAP`), classic Homematic (`BidCoS-RF` via local radio, `HM-CFG-USB-2`, or `HM-LGW`), classic Homematic Wired (`BidCoS-Wired` via `HMW-LGW`), `VirtualDevices` (heating groups), and optional BidCoS LAN-gateway mode (`hmlangw`).
+
+| Container | Runs as | Network | Purpose |
+| --- | --- | --- | --- |
+| `openccu-radio-init` | `openccu-svc` (keep-id, oneshot) | host | Applies staged restores/resets; runs `occulited radio run` to detect hardware & render configs |
+| `openccu-multimacd` | `openccu-svc` (keep-id) | none | UART multiplexer (`/dev/raw-uart*` + `/dev/eq3loop` → `/dev/mmd_hmip`, `/dev/mmd_bidcos`) |
+| `openccu-rfd` | `openccu-svc` (keep-id) | host | BidCoS-RF daemon (`127.0.0.1:32001`, local radio / `HM-CFG-USB-2` / `HM-LGW`) |
+| `openccu-hmipserver` | `openccu-svc` (keep-id) | host | `HMIPServer.jar` (`HmIP-RF` + `HmIP-Wired` + `VirtualDevices`) or `HMServer.jar` (`VirtualDevices` only) |
+| `openccu-hs485d` | `openccu-svc` (keep-id) | host | BidCoS-Wired RS485 daemon (`HMW-LGW-O-DR-GS-EU`) |
+| `openccu-hmlangw` | `openccu-svc` (keep-id) | host | Optional BidCoS LAN-gateway mode (only active when `/usr/local/HMLGW` exists) |
+| `openccu-occulited` | `openccu-svc` (keep-id) | host | Web UI, metadata store, backup/restore, system API, and `lite-rpc` (`127.0.0.1:8183`) |
+
+Daemons not required by your connected hardware are skipped automatically (`ConditionPathExists=` in Quadlets; clean `exit 0` under `restart: on-failure` in Docker Compose).
+
+`openccu-hmipserver` preloads `libbindlo.so`, which confines its HTTP port (`39292`) to loopback and redirects loopback `127.0.0.1:80` session checks (`/api/homematic.cgi`) directly to `occulited` on `127.0.0.1:8183` — no port-80 proxy rule is required on the host.
+
+## Host Prerequisites (DKMS Kernel Modules, udev & RT Priority)
+
+Local radio modules (GPIO header, `HB-RF-USB(-2)`, `HmIP-RFUSB`, `HB-RF-ETH`) require host kernel drivers from [piVCCU](https://github.com/alexreinert/piVCCU) (`generic_raw_uart`, `eq3_char_loop`, and board-specific UART/USB/ETH drivers). LAN-gateway-only setups (`HM-LGW`, `HMW-LGW`, `HmIP-HAP`, `HmIPW-DRAP`) and `HM-CFG-USB-2` do not need DKMS modules.
+
+See [docs/radio-modules.md](docs/radio-modules.md) for the complete hardware matrix (GPIO, USB sticks, `HB-RF-USB`, `HB-RF-ETH`, and LAN gateways).
+
+### 1. Install piVCCU kernel modules (Debian / Ubuntu / Raspberry Pi OS)
+
+As `root`:
+
+```sh
+git clone https://github.com/rootless-stack/openccu-lite /opt/rootless-stack/openccu-lite
+R=/opt/rootless-stack/openccu-lite
+
+# Install the pinned piVCCU APT signing key (fingerprint:
+# 2EE7 5239 FB96 1829 848D 0AA0 5412 30BA 05C3 8BC4)
+install -D -m 0644 "$R/host/apt/pivccu.asc" /etc/apt/keyrings/pivccu.asc
+echo 'deb [signed-by=/etc/apt/keyrings/pivccu.asc] https://apt.pivccu.de/piVCCU stable main' \
+  >/etc/apt/sources.list.d/pivccu.list
+apt-get update
+
+# Install matching kernel headers + DKMS radio drivers:
+# - On Debian/Ubuntu amd64: linux-headers-amd64 (or linux-headers-generic on Ubuntu)
+# - On Raspberry Pi OS (64-bit): linux-headers-rpi-v8 (Pi 3/4) or linux-headers-rpi-2712 (Pi 5)
+apt-get install -y dkms "linux-headers-$(uname -r)" pivccu-modules-dkms
+```
+
+**Raspberry Pi GPIO header (`RPI-RF-MOD` / `HM-MOD-RPI-PCB`) only:**
+
+```sh
+apt-get install -y pivccu-modules-raspberrypi
+```
+
+Ensure the hardware UART is enabled and free of the serial console in `/boot/firmware/config.txt` (`enable_uart=1`, plus `dtoverlay=miniuart-bt` or `dtoverlay=disable-bt` on Pi 3/4) and remove `console=serial0,115200` from `/boot/firmware/cmdline.txt`, then reboot.
+
+**Other Linux distributions / UEFI Secure Boot:**
+
+- On non-APT distributions (Fedora, Arch, openSUSE), build and install the kernel modules from `vendor/openccu-lite`'s pinned piVCCU tree (`https://git.openccu-lite.de/openccu-lite/piVCCU.git`, directory `kernel/`).
+- On UEFI Secure Boot hosts (common on `x86_64`), enroll your DKMS Machine Owner Key (MOK) via `mokutil --import /var/lib/dkms/mok.pub` so the kernel loads `generic_raw_uart.ko` and `eq3_char_loop.ko`.
+
+### 2. Create `openccu-svc` and install host udev, module, and RT configs
+
+As `root`:
+
+```sh
+R=/opt/rootless-stack/openccu-lite
+
+useradd --create-home --home-dir /srv/openccu-svc --shell /usr/sbin/nologin openccu-svc
+grep openccu-svc /etc/subuid /etc/subgid   # both must list a range for Podman
+loginctl enable-linger openccu-svc
+
+# Load eq3_char_loop at boot (and load it now)
+install -m 0644 "$R/host/modules-load.d/openccu-lite.conf" /etc/modules-load.d/
+modprobe eq3_char_loop
+
+# Optional: HB-RF-ETH Ethernet radio carrier
+# cp "$R/host/modprobe.d/hb_rf_eth.conf.example" /etc/modprobe.d/hb_rf_eth.conf
+# (edit IP address, uncomment hb_rf_eth in /etc/modules-load.d/openccu-lite.conf, modprobe hb_rf_eth)
+
+# Grant openccu-svc group 0660 access to all Homematic radio device nodes
+install -m 0644 "$R/host/udev/60-openccu-lite-radio.rules" /etc/udev/rules.d/
+udevadm control --reload-rules
+udevadm trigger --subsystem-match=raw-uart --subsystem-match=eq3loop --subsystem-match=usb --subsystem-match=tty
+
+# Allow rootless multimacd to elevate its radio threads to SCHED_RR
+install -m 0644 "$R/host/limits.d/90-openccu-svc.conf" /etc/security/limits.d/
+systemctl restart "user@$(id -u openccu-svc).service" || true
+```
+
+## Setup: Rootless Podman Quadlets (Recommended)
+
+Complete the [base](https://github.com/rootless-stack/base) host setup first (seccomp profile at `/etc/containers/seccomp/rootless-stack.json`), then switch to `openccu-svc`:
+
+```sh
+sudo -u openccu-svc -H -s
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+cd ~ && umask 077
+R=/opt/rootless-stack
+
+mkdir -p config data .config/containers/systemd .config/systemd/user .config/containers/registries.d
+cp "$R/openccu-lite/config/env.example" config/env   # edit TZ if needed
+cp "$R/openccu-lite/quadlet/"* .config/containers/systemd/
+cp "$R/openccu-lite/systemd/"* .config/systemd/user/
+
+# Enforce Sigstore + Rekor signature verification for ghcr.io/rootless-stack/
+cp "$R/base/containers/policy.json" .config/containers/
+cp "$R/base/containers/registries.d/"* .config/containers/registries.d/
+
+systemctl --user daemon-reload
+systemctl --user enable --now openccu.service
+systemctl --user status 'openccu*'
+```
+
+Optional automatic signed image updates:
+
+```sh
+systemctl --user enable --now podman-auto-update.timer
+```
+
+If your host uses non-default devices (for example `/dev/raw-uart1`, `HM-CFG-USB-2` on `/dev/bus/usb`, or a radioless setup without `/dev/raw-uart`), add a systemd drop-in under `~/.config/containers/systemd/<unit>.container.d/devices.conf` instead of editing the shipped units — see [docs/radio-modules.md](docs/radio-modules.md).
+
+## Setup: Docker Compose
+
+After completing the host prerequisites above:
+
+```sh
+cd /opt/rootless-stack/openccu-lite
+cp config/env.example .env
+# Set OPENCCU_UID, OPENCCU_GID, and OPENCCU_RADIO_GID to match `id openccu-svc`
+# and OPENCCU_DATA_DIR to a directory owned by openccu-svc:openccu-svc
+mkdir -p /srv/openccu-svc/data
+chown openccu-svc:openccu-svc /srv/openccu-svc/data
+
+docker compose up -d
+docker compose ps
+```
+
+To enable BidCoS LAN-gateway mode (`/usr/local/HMLGW`), include the `langw` profile:
+
+```sh
+docker compose --profile langw up -d
+```
+
+## Reverse Proxy (Web UI & `lite-rpc`)
+
+`occulited` binds strictly to loopback (`127.0.0.1:8183`). Put your TLS reverse proxy in front of it, for example in Caddy:
+
+```caddyfile
+ccu.home.example {
+    reverse_proxy 127.0.0.1:8183
+}
+```
+
+## Migrating from OpenCCU / RaspberryMatic / CCU3
+
+See [docs/migration.md](docs/migration.md) for step-by-step instructions covering `.sbk` backup import, in-place container volume migration, HmIP adapter exchange, reconnecting Home Assistant (`OpenCCU-Loom`), Node-RED, and ioBroker, and rolling back.
+
+## Updating
+
+```sh
+git -C /opt/rootless-stack/openccu-lite pull
+# As openccu-svc:
+cp /opt/rootless-stack/openccu-lite/quadlet/* ~/.config/containers/systemd/
+cp /opt/rootless-stack/openccu-lite/systemd/* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user restart openccu.service
+```
+
+## License
+
+Packaging, scripts, Quadlets, Docker Compose files, and documentation in this repository are licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions (`occulited` GPL-3.0-only and eQ-3 OCCU components fetched at build time under HMSL 2.0).
