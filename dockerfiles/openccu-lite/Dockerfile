@@ -164,8 +164,9 @@ RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
     cmake --build /src/openccu-base/build --target package -j"$(nproc)" && \
     cp /src/openccu-base/licenses/HMSL2.txt /out/licenses/HMSL2.txt && \
     case "$(uname -m)" in \
-      aarch64) NRJAVA_ENTRY="native/linux/ARM_64/libNRJavaSerialv8.so" ;; \
-      x86_64)  NRJAVA_ENTRY="native/linux/x86_64/libNRJavaSerial.so" ;; \
+      aarch64)            NRJAVA_ENTRY="native/linux/ARM_64/libNRJavaSerialv8.so" ;; \
+      armv7l|armv8l|arm*) NRJAVA_ENTRY="native/linux/ARM_32/libNRJavaSerialv7_HF.so" ;; \
+      x86_64)             NRJAVA_ENTRY="native/linux/x86_64/libNRJavaSerial.so" ;; \
       *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;; \
     esac && \
     python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); open(sys.argv[3], "wb").write(z.read(sys.argv[2]))' \

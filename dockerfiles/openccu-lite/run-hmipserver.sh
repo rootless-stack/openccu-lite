@@ -96,6 +96,7 @@ if [ -n "${BMCOND_ARGS}" ]; then
   java \
     ${HMIP_JAVA_OPTS} \
     -DlibNRJavaSerialv8.userlib=/usr/lib/openccu-lite/libNRJavaSerial.so \
+    -DlibNRJavaSerialv7_HF.userlib=/usr/lib/openccu-lite/libNRJavaSerial.so \
     -DlibNRJavaSerial.userlib=/usr/lib/openccu-lite/libNRJavaSerial.so \
     -Dlog4j.configurationFile=file:///var/etc/log4j2.xml \
     -Dfile.encoding=ISO-8859-1 \
@@ -116,6 +117,7 @@ fi
 exec java \
   ${HMIP_JAVA_OPTS} \
   -DlibNRJavaSerialv8.userlib=/usr/lib/openccu-lite/libNRJavaSerial.so \
+  -DlibNRJavaSerialv7_HF.userlib=/usr/lib/openccu-lite/libNRJavaSerial.so \
   -DlibNRJavaSerial.userlib=/usr/lib/openccu-lite/libNRJavaSerial.so \
   -Dlog4j.configurationFile=file:///var/etc/log4j2.xml \
   -Dfile.encoding=ISO-8859-1 \
