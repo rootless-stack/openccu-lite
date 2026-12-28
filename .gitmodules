@@ -1,0 +1,6 @@
+[submodule "vendor/openccu-lite"]
+	path = vendor/openccu-lite
+	url = https://git.openccu-lite.de/openccu-lite/openccu-lite.git
+[submodule "vendor/occulited"]
+	path = vendor/occulited
+	url = https://git.openccu-lite.de/openccu-lite/occulited.git
