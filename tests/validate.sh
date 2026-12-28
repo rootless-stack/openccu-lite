@@ -1,0 +1,149 @@
+#!/bin/sh
+# validate.sh <image> <local ref> — per-arch pre-push validation for
+# ghcr.io/rootless-stack/openccu-lite (called by rootless-stack/.github
+# build-image.yml on both linux/amd64 and linux/arm64 before promotion).
+set -eu
+
+image=$1
+ref=$2
+
+if [ "$image" != "openccu-lite" ]; then
+    echo "unexpected image name: $image" >&2
+    exit 1
+fi
+
+run_check() {
+    podman run --rm --entrypoint "" --security-opt label=disable "$@"
+}
+
+# 1. Verify container user UID/GID matches Quadlet UserNS=keep-id:uid=1000,gid=1000
+run_check "$ref" sh -eu -c '
+    test "$(id -u openccu)" = "1000"
+    test "$(id -g openccu)" = "1000"
+'
+
+# 2. Verify all multi-radio binaries, JARs, Tcl shims, templates, scripts, and shared libraries
+run_check "$ref" sh -eu -c '
+    for bin in \
+        /usr/bin/occulited \
+        /usr/bin/flash-hmcfgusb \
+        /sbin/reboot \
+        /bin/detect_radio_module \
+        /bin/multimacd \
+        /bin/rfd \
+        /bin/hs485d \
+        /bin/hs485dLoader \
+        /bin/hmlangw \
+        /bin/eq3configcmd \
+        /bin/crypttool \
+        /bin/SetInterfaceClock \
+        /bin/createBackup.sh \
+        /bin/restoreBackup.sh \
+        /bin/tclsh; do
+        test -x "$bin" || { echo "missing executable: $bin" >&2; exit 1; }
+    done
+
+    for wrapper in \
+        run-radio-init.sh \
+        run-multimacd.sh \
+        run-rfd.sh \
+        run-hmipserver.sh \
+        run-hs485d.sh \
+        run-hmlangw.sh \
+        run-occulited.sh; do
+        test -x "/usr/libexec/openccu-lite/$wrapper" || {
+            echo "missing wrapper: $wrapper" >&2
+            exit 1
+        }
+    done
+
+    java -version >/dev/null 2>&1
+
+    for file in \
+        /opt/HMServer/HMIPServer.jar \
+        /opt/HMServer/HMServer.jar \
+        /opt/HMServer/coupling/ESHBridge.jar \
+        /opt/HmIP/hmip-copro-update.jar \
+        /opt/HMServer/pages/GroupChooseDialog.ftl \
+        /opt/HMServer/pages/GroupConfigureDialog.ftl \
+        /opt/HMServer/pages/GroupEditPage.ftl \
+        /opt/HMServer/pages/GroupListPage.ftl \
+        /usr/lib/openccu-lite/libbindlo.so \
+        /usr/lib/openccu-lite/libNRJavaSerial.so \
+        /usr/lib/openccu-lite/tclrega.so \
+        /usr/lib/openccu-lite/tclrpc.so \
+        /www/config/devdescr/DEVDB.tcl \
+        /etc/occulite/catalog.json \
+        /etc/hmipserver.default \
+        /etc/config_templates/rfd.conf \
+        /etc/config_templates/log4j2.xml \
+        /etc/config_templates/crRFD.conf \
+        /usr/share/openccu-lite/licenses/HMSL2.txt; do
+        test -f "$file" || { echo "missing file: $file" >&2; exit 1; }
+    done
+
+    for elf in \
+        /bin/detect_radio_module \
+        /bin/multimacd \
+        /bin/rfd \
+        /bin/hs485d \
+        /bin/hs485dLoader \
+        /bin/hmlangw \
+        /bin/eq3configcmd \
+        /bin/crypttool \
+        /bin/SetInterfaceClock \
+        /usr/bin/flash-hmcfgusb \
+        /usr/lib/openccu-lite/libbindlo.so \
+        /usr/lib/openccu-lite/libNRJavaSerial.so \
+        /usr/lib/openccu-lite/tclrega.so \
+        /usr/lib/openccu-lite/tclrpc.so; do
+        if ldd "$elf" | grep -q "not found"; then
+            echo "missing shared library for $elf:" >&2
+            ldd "$elf" >&2
+            exit 1
+        fi
+    done
+
+    printf "load /lib/tclrpc.so\nload /lib/tclrega.so\npackage require HomeMatic\n" | /bin/tclsh
+'
+
+# 3. Radioless end-to-end smoke test under read-only + DropCapability=ALL
+run_check \
+    --read-only \
+    --cap-drop=ALL \
+    --security-opt no-new-privileges \
+    --tmpfs /usr/local:rw,noexec,nosuid,nodev,mode=0755,size=32m \
+    --tmpfs /run/occulite:rw,noexec,nosuid,nodev,mode=0755,size=16m \
+    --tmpfs /var:rw,noexec,nosuid,nodev,mode=0755,size=32m \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    "$ref" sh -eu -c '
+    mkdir -p /usr/local/etc/config/crRFD /usr/local/etc/occulite
+    printf "occulite.hmip.adapter=none\n" >/usr/local/etc/config/crRFD/hmip_user.conf
+    printf "# occulite.bidcos.module=none\n" >/usr/local/etc/config/rfd.conf
+
+    /usr/libexec/openccu-lite/run-radio-init.sh
+
+    test -e /run/occulite/radio/hmipserver.enabled
+    test ! -e /run/occulite/radio/multimacd.enabled
+    test ! -e /run/occulite/radio/rfd.enabled
+    grep -q "HMServer.jar" /run/occulite/radio/hmipserver.env
+    grep -q "VirtualDevices" /usr/local/etc/config/InterfacesList.xml
+
+    /usr/libexec/openccu-lite/run-occulited.sh &
+    pid=$!
+    trap "kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true" EXIT
+
+    i=0
+    while [ "$i" -lt 30 ]; do
+        if curl -fsS -m 2 http://127.0.0.1:8183/api/meta/v1/version >/dev/null 2>&1; then
+            break
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    curl -fsS -m 5 http://127.0.0.1:8183/api/meta/v1/version >/dev/null
+    curl -fsS -m 5 -X POST \
+        -H "Content-Type: application/json" \
+        -d "{\"method\":\"Event.poll\",\"params\":{\"_session_id_\":\"invalid\"}}" \
+        http://127.0.0.1:8183/api/homematic.cgi | grep -q "JSONRPCError"
+'
