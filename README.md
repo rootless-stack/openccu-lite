@@ -28,22 +28,23 @@ See [docs/radio-modules.md](docs/radio-modules.md) for the complete hardware mat
 
 ### 1. Install piVCCU kernel modules (Debian / Ubuntu / Raspberry Pi OS)
 
-As `root`:
+Follow the upstream [piVCCU APT repository](https://github.com/alexreinert/piVCCU) setup as `root`:
 
 ```sh
-git clone https://github.com/rootless-stack/openccu-lite /opt/rootless-stack/openccu-lite
-R=/opt/rootless-stack/openccu-lite
+# 1. Fetch the upstream piVCCU repository signing key and verify its fingerprint
+#    (expected: 2EE7 5239 FB96 1829 848D 0AA0 5412 30BA 05C3 8BC4)
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.pivccu.de/piVCCU/public.key -o /etc/apt/keyrings/pivccu.asc
+gpg --show-keys --with-fingerprint /etc/apt/keyrings/pivccu.asc
 
-# Install the pinned piVCCU APT signing key (fingerprint:
-# 2EE7 5239 FB96 1829 848D 0AA0 5412 30BA 05C3 8BC4)
-install -D -m 0644 "$R/host/apt/pivccu.asc" /etc/apt/keyrings/pivccu.asc
+# 2. Add the APT repository
 echo 'deb [signed-by=/etc/apt/keyrings/pivccu.asc] https://apt.pivccu.de/piVCCU stable main' \
   >/etc/apt/sources.list.d/pivccu.list
 apt-get update
 
-# Install matching kernel headers + DKMS radio drivers:
-# - On Debian/Ubuntu amd64: linux-headers-amd64 (or linux-headers-generic on Ubuntu)
-# - On Raspberry Pi OS (64-bit): linux-headers-rpi-v8 (Pi 3/4) or linux-headers-rpi-2712 (Pi 5)
+# 3. Install matching kernel headers and DKMS radio modules
+#    - Debian/Ubuntu amd64: linux-headers-amd64 (Debian) or linux-headers-generic (Ubuntu)
+#    - Raspberry Pi OS 64-bit: linux-headers-rpi-v8 (Pi 3/4) or linux-headers-rpi-2712 (Pi 5)
 apt-get install -y dkms "linux-headers-$(uname -r)" pivccu-modules-dkms
 ```
 
