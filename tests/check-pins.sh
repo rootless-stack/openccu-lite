@@ -21,11 +21,27 @@ check_eq() {
     printf 'OK:   %s=%s\n' "$name" "$got"
 }
 
+tag_of() {
+    dir=$1
+    if tag=$(git -C "$dir" describe --tags --exact-match 2>/dev/null); then
+        printf '%s\n' "$tag"
+        return 0
+    fi
+    head=$(git -C "$dir" rev-parse HEAD)
+    tag=$(git -C "$dir" ls-remote --tags origin \
+        | awk -v h="$head" '$1 == h { t = $2; sub(/^refs\/tags\//, "", t); sub(/\^\{\}$/, "", t); print t; exit }')
+    if [ -z "$tag" ]; then
+        printf 'FAIL: no tag matches HEAD (%s) in %s\n' "$head" "$dir" >&2
+        exit 1
+    fi
+    printf '%s\n' "$tag"
+}
+
 occ_commit=$(git -C "$repo/vendor/occulited" rev-parse HEAD)
-pivccu_tag=$(git -C "$repo/vendor/pivccu" describe --tags --exact-match)
+pivccu_tag=$(tag_of "$repo/vendor/pivccu")
 hmcfgusb_commit=$(git -C "$repo/vendor/hmcfgusb" rev-parse HEAD)
-loom_tag=$(git -C "$repo/vendor/openccu-loom" describe --tags --exact-match)
-logic_tag=$(git -C "$repo/vendor/lite-addon-logic" describe --tags --exact-match)
+loom_tag=$(tag_of "$repo/vendor/openccu-loom")
+logic_tag=$(tag_of "$repo/vendor/lite-addon-logic")
 
 lite_ver=$(sed -n 's/^VERSION=//p' "$repo/vendor/openccu-lite/LITE-VERSION" | head -n 1)
 base_compat=$(sed -n 's/^BASE=//p' "$repo/vendor/openccu-lite/LITE-VERSION" | head -n 1)
