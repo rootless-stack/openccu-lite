@@ -1,0 +1,12 @@
+# Per-Dockerfile ignore for dockerfiles/openccu-lite/Dockerfile (context: .)
+# Keep the build context narrow and cache-isolated from docs, quadlets, and
+# vendor/openccu-loom.
+*
+!dockerfiles/openccu-lite/**
+!vendor/occulited/**
+!vendor/openccu-lite/**
+!vendor/pivccu/**
+!vendor/hmcfgusb/**
+!vendor/bmcond/**
+**/.git
+**/.git/**

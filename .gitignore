@@ -1,0 +1,11 @@
+# Local runtime state & secrets (never commit)
+.env
+data/
+caddy-data/
+loom-data/
+
+# OS & editor artifacts
+.DS_Store
+*.swp
+*.swo
+*~

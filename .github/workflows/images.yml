@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - dockerfiles/**
+      - vendor/**
+      - .gitmodules
       - tests/validate.sh
       - .github/workflows/images.yml
   pull_request:
     paths:
       - dockerfiles/**
+      - vendor/**
+      - .gitmodules
       - tests/validate.sh
       - .github/workflows/images.yml
   # Nightly cold rebuild: picks up Debian security fixes. Promote publishes
@@ -66,7 +70,9 @@ jobs:
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
       image: openccu-lite
-      context: dockerfiles/openccu-lite
+      context: .
+      file: dockerfiles/openccu-lite/Dockerfile
+      submodules: true
       arches: amd64 arm64 armv7
       no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
       # Runs on each architecture (amd64, arm64, armv7) before candidate push.
@@ -132,7 +138,9 @@ jobs:
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
       image: openccu-loom
-      context: dockerfiles/openccu-loom
+      context: .
+      file: dockerfiles/openccu-loom/Dockerfile
+      submodules: true
       arches: amd64 arm64 armv7
       no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
       validate: tests/validate.sh

@@ -6,23 +6,18 @@
 
 ARG LOOM_VERSION=0.126.0
 
-# --- Stage 1: fetch source and build the Svelte SPA natively ---------------
+# --- Stage 1: build the Svelte SPA natively from vendor/openccu-loom --------
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS spa
-
-ARG LOOM_VERSION
 
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache git ca-certificates && \
+    apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /tmp/npm-cache
 
+COPY --chown=build:build vendor/openccu-loom /src
+
 USER build
-WORKDIR /src
-
-RUN git clone --depth 1 --branch "v${LOOM_VERSION}" \
-      https://github.com/SukramJ/openccu-loom.git /src
-
 WORKDIR /src/assets/ui
 RUN npm_config_cache=/tmp/npm-cache npm ci && \
     npm run build

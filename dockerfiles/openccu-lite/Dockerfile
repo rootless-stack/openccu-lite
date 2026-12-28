@@ -2,16 +2,14 @@
 # radio families: HmIP-RF, HmIP-Wired, BidCoS-RF, BidCoS-Wired, VirtualDevices,
 # and optional BidCoS LAN-gateway mode (hmlangw).
 #
-# All third-party source fetches and builds run as an unprivileged build user.
-# Version ARG pins are verified against vendor/{openccu-lite,occulited} by
-# tests/check-pins.sh.
+# All third-party builds run as an unprivileged build user.
+# Source trees (occulited, openccu-lite, pivccu, hmcfgusb, bmcond) are copied
+# from checked-out git submodules under vendor/; only OpenCCU-Base is fetched
+# at build time so eQ-3 HMSL 2.0 binaries stay out of the repository.
+# Version ARG pins and submodule commits are verified by tests/check-pins.sh.
 
 ARG OCCULITED_VERSION=4f0a0cd4e773888adf77abb9df01ad04ee2f3b92
-ARG OPENCCU_LITE_COMMIT=adaa93a3d46c0941da119a7010ffd7b9880714b7
 ARG OPENCCU_BASE_VERSION=v3.0.2
-ARG PIVCCU_VERSION=v3.0.2
-ARG HMCFGUSB_VERSION=715728607ae77bebf3ac50fdbdb46639551995e4
-ARG BMCOND_VERSION=0734b98130b885f7a2f3acaaa9bac7a95e41fb8e
 ARG LITE_VERSION=3.0.2
 ARG BASE_VERSION=3.89.16
 
@@ -22,16 +20,14 @@ ARG OCCULITED_VERSION
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache git ca-certificates && \
+    apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
+
+COPY --chown=build:build vendor/occulited /src
 
 USER build
 WORKDIR /src
-RUN git init -q . && \
-    git remote add origin https://git.openccu-lite.de/openccu-lite/occulited.git && \
-    git fetch --depth 1 origin "${OCCULITED_VERSION}" && \
-    git checkout -q FETCH_HEAD && \
-    CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go \
+RUN CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go \
     go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
       -o /out/occulited ./cmd/occulited && \
@@ -40,11 +36,7 @@ RUN git init -q . && \
 
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS native-builder
 
-ARG OPENCCU_LITE_COMMIT
 ARG OPENCCU_BASE_VERSION
-ARG PIVCCU_VERSION
-ARG HMCFGUSB_VERSION
-ARG BMCOND_VERSION
 
 # hadolint ignore=DL3008
 RUN apt-get update && \
@@ -66,8 +58,12 @@ RUN apt-get update && \
     useradd -u 1001 -g build -M -s /usr/sbin/nologin build && \
     install -d -o build -g build /src /out /out/bin /out/lib /out/overlay /out/licenses
 
-COPY --chown=build:build bindlo.c /src/bindlo.c
+COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
 COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
+COPY --chown=build:build vendor/pivccu /src/pivccu
+COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
+COPY --chown=build:build vendor/bmcond /src/bmcond
+COPY --chown=build:build vendor/openccu-lite /src/openccu-lite
 
 USER build
 WORKDIR /src
@@ -77,36 +73,22 @@ WORKDIR /src
 RUN gcc -O2 -fPIC -shared -Wall -Werror -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
     gcc -O2 -fPIC -shared -Wall -Wextra -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
 
-# 2. detect_radio_module (from openccu-lite/piVCCU)
-RUN git clone --depth 1 --branch "${PIVCCU_VERSION}" \
-      https://git.openccu-lite.de/openccu-lite/piVCCU.git /src/pivccu && \
-    make -C /src/pivccu/detect_radio_module \
+# 2. detect_radio_module (from vendor/pivccu)
+RUN make -C /src/pivccu/detect_radio_module \
       CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread" && \
     install -m 0755 /src/pivccu/detect_radio_module/detect_radio_module /out/bin/detect_radio_module
 
-# 3. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher)
-RUN git init -q /src/hmcfgusb && \
-    git -C /src/hmcfgusb remote add origin https://git.zerfleddert.de/git/hmcfgusb && \
-    git -C /src/hmcfgusb fetch --depth 1 origin "${HMCFGUSB_VERSION}" && \
-    git -C /src/hmcfgusb checkout -q FETCH_HEAD && \
-    make -C /src/hmcfgusb CC=gcc \
+# 3. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher, from vendor/hmcfgusb)
+RUN make -C /src/hmcfgusb CC=gcc \
       CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" flash-hmcfgusb && \
     install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
 
-# 3b. bmcond (optional driverless userspace HmIP transport for HB-RF-ETH / USB)
-RUN git init -q /src/bmcond && \
-    git -C /src/bmcond remote add origin https://github.com/tostmann/bmcond.git && \
-    git -C /src/bmcond fetch --depth 1 origin "${BMCOND_VERSION}" && \
-    git -C /src/bmcond checkout -q FETCH_HEAD && \
-    make -C /src/bmcond concentrator && \
+# 3b. bmcond (optional driverless userspace HmIP transport, from vendor/bmcond)
+RUN make -C /src/bmcond concentrator && \
     install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator
 
 # 4. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw
-RUN git init -q /src/openccu-lite && \
-    git -C /src/openccu-lite remote add origin https://git.openccu-lite.de/openccu-lite/openccu-lite.git && \
-    git -C /src/openccu-lite fetch --depth 1 origin "${OPENCCU_LITE_COMMIT}" && \
-    git -C /src/openccu-lite checkout -q FETCH_HEAD && \
-    make -C /src/openccu-lite/buildroot-external/package/hmlangw \
+RUN make -C /src/openccu-lite/buildroot-external/package/hmlangw \
       CXX=g++ CXXFLAGS="-O2 -Wall -pipe" hmlangw && \
     install -m 0755 /src/openccu-lite/buildroot-external/package/hmlangw/hmlangw /out/bin/hmlangw && \
     mkdir -p /out/overlay/etc/config_templates /out/overlay/opt/HMServer/pages \
@@ -243,15 +225,15 @@ COPY --from=native-builder /out/overlay/opt/HMServer/pages/ /opt/HMServer/pages/
 COPY --from=native-builder /out/overlay/firmware/ /firmware/
 COPY --from=native-builder /out/overlay/bin/ /bin/
 
-COPY HMServer.conf /etc/HMServer.conf
-COPY reboot-shim.sh /sbin/reboot
-COPY run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
-COPY run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
-COPY run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh
-COPY run-hmipserver.sh /usr/libexec/openccu-lite/run-hmipserver.sh
-COPY run-hs485d.sh /usr/libexec/openccu-lite/run-hs485d.sh
-COPY run-hmlangw.sh /usr/libexec/openccu-lite/run-hmlangw.sh
-COPY run-occulited.sh /usr/libexec/openccu-lite/run-occulited.sh
+COPY dockerfiles/openccu-lite/HMServer.conf /etc/HMServer.conf
+COPY dockerfiles/openccu-lite/reboot-shim.sh /sbin/reboot
+COPY dockerfiles/openccu-lite/run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
+COPY dockerfiles/openccu-lite/run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
+COPY dockerfiles/openccu-lite/run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh
+COPY dockerfiles/openccu-lite/run-hmipserver.sh /usr/libexec/openccu-lite/run-hmipserver.sh
+COPY dockerfiles/openccu-lite/run-hs485d.sh /usr/libexec/openccu-lite/run-hs485d.sh
+COPY dockerfiles/openccu-lite/run-hmlangw.sh /usr/libexec/openccu-lite/run-hmlangw.sh
+COPY dockerfiles/openccu-lite/run-occulited.sh /usr/libexec/openccu-lite/run-occulited.sh
 
 RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
     mkdir -p /usr/lib/tcl8.6 && \

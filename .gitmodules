@@ -1,6 +1,24 @@
 [submodule "vendor/openccu-lite"]
 	path = vendor/openccu-lite
 	url = https://git.openccu-lite.de/openccu-lite/openccu-lite.git
+	shallow = true
 [submodule "vendor/occulited"]
 	path = vendor/occulited
 	url = https://git.openccu-lite.de/openccu-lite/occulited.git
+	shallow = true
+[submodule "vendor/pivccu"]
+	path = vendor/pivccu
+	url = https://git.openccu-lite.de/openccu-lite/piVCCU.git
+	shallow = true
+[submodule "vendor/hmcfgusb"]
+	path = vendor/hmcfgusb
+	url = https://git.zerfleddert.de/git/hmcfgusb
+	shallow = true
+[submodule "vendor/bmcond"]
+	path = vendor/bmcond
+	url = https://github.com/tostmann/bmcond.git
+	shallow = true
+[submodule "vendor/openccu-loom"]
+	path = vendor/openccu-loom
+	url = https://github.com/SukramJ/openccu-loom.git
+	shallow = true

@@ -27,20 +27,21 @@ jobs:
           git submodule update --remote vendor/openccu-lite vendor/occulited
 
           occ_commit=$(git -C vendor/occulited rev-parse HEAD)
-          lite_commit=$(git -C vendor/openccu-lite rev-parse HEAD)
           lite_ver=$(sed -n 's/^VERSION=//p' vendor/openccu-lite/LITE-VERSION | head -n 1)
           base_compat=$(sed -n 's/^BASE=//p' vendor/openccu-lite/LITE-VERSION | head -n 1)
           base_tag=$(sed -n 's/^OPENCCU_BASE_VERSION = //p' vendor/openccu-lite/buildroot-external/package/openccu-base/openccu-base.mk | head -n 1)
           pivccu_tag=$(sed -n 's/^DETECT_RADIO_MODULE_VERSION = //p' vendor/openccu-lite/buildroot-external/package/detect_radio_module/detect_radio_module.mk | head -n 1)
           hmcfgusb_rev=$(sed -n 's/^HMCFGUSB_VERSION = //p' vendor/openccu-lite/buildroot-external/package/hmcfgusb/hmcfgusb.mk | head -n 1)
 
+          git -C vendor/pivccu fetch --depth 1 origin "tag" "${pivccu_tag}"
+          git -C vendor/pivccu checkout -q "${pivccu_tag}"
+          git -C vendor/hmcfgusb fetch origin "${hmcfgusb_rev}"
+          git -C vendor/hmcfgusb checkout -q "${hmcfgusb_rev}"
+
           df=dockerfiles/openccu-lite/Dockerfile
           sed -i \
             -e "s|^ARG OCCULITED_VERSION=.*|ARG OCCULITED_VERSION=${occ_commit}|" \
-            -e "s|^ARG OPENCCU_LITE_COMMIT=.*|ARG OPENCCU_LITE_COMMIT=${lite_commit}|" \
             -e "s|^ARG OPENCCU_BASE_VERSION=.*|ARG OPENCCU_BASE_VERSION=${base_tag}|" \
-            -e "s|^ARG PIVCCU_VERSION=.*|ARG PIVCCU_VERSION=${pivccu_tag}|" \
-            -e "s|^ARG HMCFGUSB_VERSION=.*|ARG HMCFGUSB_VERSION=${hmcfgusb_rev}|" \
             -e "s|^ARG LITE_VERSION=.*|ARG LITE_VERSION=${lite_ver}|" \
             -e "s|^ARG BASE_VERSION=.*|ARG BASE_VERSION=${base_compat}|" \
             "$df"
@@ -64,7 +65,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$branch"
-          git add vendor/openccu-lite vendor/occulited dockerfiles/openccu-lite/Dockerfile
+          git add vendor/openccu-lite vendor/occulited vendor/pivccu vendor/hmcfgusb dockerfiles/openccu-lite/Dockerfile
           git commit -m "chore(deps): sync upstream openccu-lite ${LITE_VER}"
           git push --force-with-lease origin "$branch"
           if ! gh pr view "$branch" >/dev/null 2>&1; then
