@@ -1,6 +1,6 @@
 # Experimental private LAN pod
 
-Use this variant to test a local radio, including GPIO UART with bmcond.
+Use this variant to test a private network for the OpenCCU core.
 The default deployment still uses host networking. No macvlan, image rebuild
 or data migration is required. Switching modes interrupts service.
 
@@ -19,7 +19,7 @@ flowchart TB
         Init["radio-init"]
     end
 
-    subgraph Core["Private namespace"]
+    subgraph Core["Private pod"]
         Relay["Tcl relay · TCP 18183"] --> API["occulited · 127.0.0.1:8183"]
         API <-->|RPC and callbacks| IP["hmipserver"]
         API <-->|RPC and callbacks| RF["rfd"]
@@ -28,16 +28,7 @@ flowchart TB
 
     Port --> Relay
     Init -. shared radio plan .-> API
-    IP -. bmcond .-> UART["GPIO UART"]
-    RF -. device .-> Multi["multimacd · no network"]
-    IP -. device .-> Multi
-    Gateway -. device .-> Multi
 ```
-
-Solid arrows show network traffic. Dotted arrows show shared files or device
-access. The radio plan selects which daemons run. In driverless GPIO mode,
-bmcond runs inside `hmipserver` and skips `multimacd`. In LAN gateway mode,
-`hmlangw` uses `multimacd` while `rfd`, `hmipserver` and `hs485d` stay off.
 
 `occulited`, `hmipserver`, `rfd` and `hs485d` share private loopback. Podman
 uses rootless pasta. Compose uses a dedicated bridge and the `lan` service
@@ -50,8 +41,40 @@ that bridge and occulited sees the relay as a loopback peer.
 
 Caddy, Loom and hmlangw retain host networking. The radio-init oneshot also
 retains host networking to read the board MAC used for radio identity.
-multimacd retains its device-only network mode. Internal RPC, callbacks and
-the bmcond administration API remain private.
+Internal RPC, callbacks and the bmcond administration API remain private.
+
+## Radio connections
+
+`bmcond` connects a radio to a daemon through a pseudo-terminal (PTY).
+The hardware connection and the choice of daemon are independent. The
+diagram shows alternative paths for one radio.
+
+```mermaid
+flowchart TB
+    USB["USB radio or adapter"] ---|libusb| BM[bmcond]
+    Serial["GPIO or USB serial"] ---|UART| BM
+    Ethernet["HB-RF-ETH"] ---|UDP| BM
+    TCP["TCP radio bridge"] ---|TCP| BM
+    BM ---|Direct PTY| Direct["hmipserver · HmIP only"]
+    BM ---|PTY with UDS patches| Multi[multimacd]
+    Multi ---|HmIP socket| IP["hmipserver · HmIP-RF"]
+    Multi ---|BidCoS socket| RF["rfd · BidCoS-RF"]
+```
+
+- **Direct HmIP** runs `bmcond` inside the `hmipserver` container.
+- **Dual protocol** runs `bmcond` inside the `multimacd` container. With a
+  compatible radio, `multimacd` serves both clients over separate Unix domain
+  sockets (UDS). This path requires the image and overrides from
+  `feat/multimacd-uds`. The LAN pod alone does not enable it.
+
+The standard kernel-driver setup uses device nodes instead. In LAN gateway
+mode, `hmlangw` uses `multimacd` while `rfd`, `hmipserver` and `hs485d` stay off.
+
+The container running `bmcond` needs access to the selected transport.
+For USB or UART, pass through the device (e.g. HmIP-RFUSB, HB-RF-USB,
+HB-RF-USB-2 or a serial port). For UDP or TCP, that container
+needs network access. The default `multimacd` unit uses `Network=none`.
+See [bmcond transports](../vendor/bmcond/README.md) for adapter options.
 
 ## Compatibility limits
 
