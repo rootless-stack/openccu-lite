@@ -622,18 +622,18 @@ func runServe(args []string) int {
 	iface := fs.String("iface", "", "network interface for LAN multicast join (empty = loopback)")
 	ipStr := fs.String("ip", "127.0.0.1", "responder IPv4 address")
 	allowStr := fs.String("allow-client", "", "permitted client IPv4 address (required in LAN mode)")
-	duration := fs.Duration("duration", 60*time.Second, "maximum run duration (capped at 10m)")
+	duration := fs.Duration("duration", 60*time.Second, "maximum run duration (0 = no timeout, otherwise capped at 10m)")
 	mdnsAddr := fs.String("mdns-addr", "", "mDNS listen address (default 224.0.0.251:5353 in LAN mode)")
 	httpAddr := fs.String("http-addr", "", "HTTP listen address for /sysinfo.json (default <ip>:18080 in LAN mode)")
 	eq3Port := fs.Int("eq3-port", eq3disc.Port, "eQ-3 UDP port")
 	occupiedBy := fs.String("occupied-by", "0.0.0.0", "rawUartRemoteAddress in /sysinfo.json")
-	maxReplies := fs.Int("max-replies", 200, "maximum total replies before rate-limiting")
+	maxReplies := fs.Int("max-replies", 200, "maximum total replies before rate-limiting (0 = unlimited)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	if *duration <= 0 || *duration > maxDuration {
-		fmt.Fprintf(os.Stderr, "duration must be between 1s and %s\n", maxDuration)
+	if *duration < 0 || *duration > maxDuration {
+		fmt.Fprintf(os.Stderr, "duration must be 0 (no timeout) or between 1s and %s\n", maxDuration)
 		return 2
 	}
 	ip, err := netip.ParseAddr(*ipStr)
@@ -659,8 +659,11 @@ func runServe(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, *duration)
-	defer cancel()
+	if *duration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *duration)
+		defer cancel()
+	}
 
 	cfg := serveConfig{
 		Mode:        *mode,
