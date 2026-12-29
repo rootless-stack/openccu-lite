@@ -72,11 +72,16 @@ if [ -n "${BMCOND_ARGS}" ]; then
   sed -i "/^Legacy\.BindAddress=/d" /var/etc/crRFD.conf
   echo "Legacy.BindAddress=127.0.0.1" >>/var/etc/crRFD.conf
 
-  # occulited radio run removes HmIP-RF when no host kernel radio module is
-  # present; restore the entry so occulited proxies HmIP-RF to HMIPServer.
+  # occulited radio run removes HmIP-RF and flags missing_hmip when no host
+  # kernel radio module is present; restore the entry and clear the false
+  # missing-module warning once bmcond has brought the radio PTY up.
   IFACES="/usr/local/etc/config/InterfacesList.xml"
   if [ -f "${IFACES}" ] && ! grep -q '<name>HmIP-RF<' "${IFACES}"; then
     sed -i 's|</interfaces>|<ipc><name>HmIP-RF</name><url>xmlrpc://127.0.0.1:32010</url><info>HmIP-RF</info></ipc>\n&|' "${IFACES}"
+  fi
+  PLAN="/run/occulite/radio/plan.json"
+  if [ -w "${PLAN}" ] && grep -q '"missing_hmip":' "${PLAN}"; then
+    sed -i '/"missing_hmip":/d' "${PLAN}"
   fi
 
   ARCH="$(uname -m)"
