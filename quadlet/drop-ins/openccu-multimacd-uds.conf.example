@@ -8,7 +8,7 @@
 # Examples:
 #   HB-RF-ETH:       Network=host, AddDevice= (clear), Environment="BMCOND_ARGS=-E 192.0.2.50"
 #   Pi GPIO UART:    AddDevice=/dev/ttyAMA0:/dev/ttyAMA0, Environment="BMCOND_ARGS=-t /dev/ttyAMA0"
-#   HmIP-RFUSB:      AddDevice=/dev/bus/usb:/dev/bus/usb, Environment="BMCOND_ARGS=-U 1b1f:c020"
+#   HmIP-RFUSB:      Volume=/dev/bus/usb:/dev/bus/usb, Environment="BMCOND_ARGS=-U 1b1f:c020"
 
 [Unit]
 Requires=openccu-radio-init.service
