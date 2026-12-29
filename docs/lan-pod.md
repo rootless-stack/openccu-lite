@@ -4,6 +4,41 @@ Use this variant to test a local radio, including GPIO UART with bmcond.
 The default deployment still uses host networking. No macvlan, image rebuild
 or data migration is required. Switching modes interrupts service.
 
+## Network layout
+
+```mermaid
+flowchart TB
+    Browser[LAN browser] --> Caddy
+    HA[Home Assistant] <--> Loom
+    Remote[Remote CCU] <--> Gateway
+
+    subgraph Host["Host"]
+        Caddy[Caddy] --> Port["Host 127.0.0.1:8183"]
+        Loom[OpenCCU-Loom] --> Port
+        Gateway["hmlangw"]
+        Init["radio-init"]
+    end
+
+    subgraph Core["Private namespace"]
+        Relay["Tcl relay · TCP 18183"] --> API["occulited · 127.0.0.1:8183"]
+        API <-->|RPC and callbacks| IP["hmipserver"]
+        API <-->|RPC and callbacks| RF["rfd"]
+        API <-->|RPC and callbacks| Wired["hs485d"]
+    end
+
+    Port --> Relay
+    Init -. shared radio plan .-> API
+    IP -. bmcond on Pi 5 .-> UART["GPIO UART · /dev/ttyAMA0"]
+    RF -. device .-> Multi["multimacd · no network"]
+    IP -. device .-> Multi
+    Gateway -. device .-> Multi
+```
+
+Solid arrows show network traffic. Dotted arrows show shared files or device
+access. The radio plan selects which daemons run. The Pi 5 GPIO setup uses
+bmcond inside `hmipserver` and skips `multimacd`. In LAN gateway mode,
+`hmlangw` uses `multimacd` while `rfd`, `hmipserver` and `hs485d` stay off.
+
 `occulited`, `hmipserver`, `rfd` and `hs485d` share private loopback. Podman
 uses rootless pasta. Compose uses a dedicated bridge and the `lan` service
 owns the namespace. Both allow outbound traffic. The only published port is
