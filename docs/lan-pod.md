@@ -78,11 +78,22 @@ See [bmcond transports](../vendor/bmcond/README.md) for adapter options.
 
 ## Compatibility limits
 
+- **LAN auto-discovery does not work in private pod mode.** Outbound mDNS
+  (`_raw-uart._udp.local.` on UDP 5353 for HB-RF-ETH) and eQ-3 discovery
+  (UDP 43439 for HM-LGW / HmIP-HAP) queries leave the `pasta` pod, but
+  unicast UDP replies from LAN devices are not delivered back to the pod's
+  ephemeral socket. As a result, HB-RF-ETH **Find** and **LAN devices → Scan**
+  return no results, and the UI can show namespace addresses.
+- **Manual IP entry works for unicast access.** Entering an HB-RF-ETH IP
+  address manually reaches `http://<ip>/sysinfo.json` directly from inside
+  the pod (verified end-to-end with the discovery simulator in
+  `tests/discovery/`). Outbound unicast connections to LAN gateways or
+  HB-RF-ETH (`bmcond -E <ip>`) are expected to work the same way, though live
+  radio operation with real HAP, DRAP, HB-RF-ETH and classic LAN gateway
+  hardware has not been verified yet. Use host mode if LAN auto-discovery or
+  legacy XML-RPC ports are required.
 - Loom discovery is independent of the eQ-3 broadcasts and SSDP inside
-  occulited. Do not rely on CCU discovery or LAN device configuration in
-  private mode. The UI can show namespace addresses.
-- HAP, DRAP, HB-RF-ETH and classic LAN gateways have not been verified.
-  Use host mode if these are required. No legacy XML-RPC ports are published.
+  occulited.
 - The optional Logic add-on requires shared loopback for RPC and its UI.
   Keep host mode if using Logic. A host-based Logic installation cannot
   register its loopback RPC endpoint in the private namespace.
