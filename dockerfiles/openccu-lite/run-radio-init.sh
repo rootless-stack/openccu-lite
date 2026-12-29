@@ -40,6 +40,21 @@ if [ -r /usr/local/.doBackupRestore ] && [ -f /usr/local/tmp/usr_local.tar.gz ];
   mkdir -p /usr/local/etc/config /usr/local/etc/occulite
 fi
 
+# Seed /etc/config/{timezone,TZ} from $TZ when missing so occulited reports the
+# container's configured IANA timezone without overriding UI or backup settings.
+if [ -n "${TZ:-}" ]; then
+  tz="${TZ#:}"
+  case "${tz}" in
+    /*|*..*|"") ;;
+    *)
+      if [ -f "/usr/share/zoneinfo/${tz}" ]; then
+        [ -f /usr/local/etc/config/timezone ] || printf '%s\n' "${tz}" >/usr/local/etc/config/timezone
+        [ -f /usr/local/etc/config/TZ ] || printf '%s\n' "${tz}" >/usr/local/etc/config/TZ
+      fi
+      ;;
+  esac
+fi
+
 # Seed /var/hm_mode if missing so occulited radio run sees OCI host metadata
 if [ ! -f /var/hm_mode ]; then
   printf "HM_HOST='oci'\nHM_MODE='NORMAL'\n" >/var/hm_mode
