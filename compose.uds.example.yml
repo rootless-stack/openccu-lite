@@ -1,0 +1,66 @@
+# Optional Docker Compose override for experimental driverless dual-protocol
+# (BidCoS-RF + HmIP-RF) via bmcond + multimacd Unix domain sockets
+# (no host eq3_char_loop or pivccu DKMS kernel modules required).
+#
+# Do NOT pass --start-app in BMCOND_ARGS here: multimacd initializes the
+# coprocessor itself (requires DualCoPro_App firmware).
+#
+# Usage:
+#   # HB-RF-ETH (no host devices):
+#   BMCOND_ARGS="-E 192.0.2.50" \
+#     docker compose -f docker-compose.yml -f compose.uds.example.yml up -d
+#   # USB adapters (also uncomment multimacd volumes + device_cgroup_rules below):
+#   #   HmIP-RFUSB:  BMCOND_ARGS="-U 1b1f:c020"
+#   #   HB-RF-USB:   BMCOND_ARGS="-U 0403:6f70"
+#   #   HB-RF-USB-2: BMCOND_ARGS="-U 10c4:8c07"
+#   # Raspberry Pi GPIO UART (replace multimacd devices with !override /dev/ttyAMA0):
+#   #   BMCOND_ARGS="-t /dev/ttyAMA0"
+
+services:
+  radio-init:
+    devices: !reset []
+    environment:
+      MULTIMACD_UDS: "1"
+
+  multimacd:
+    network_mode: host
+    devices: !reset []
+    # For Raspberry Pi GPIO UART, replace `devices: !reset []` with:
+    # devices: !override
+    #   - /dev/ttyAMA0:/dev/ttyAMA0
+    # For HmIP-RFUSB / HB-RF-USB(-2) over libusb, bind-mount /dev/bus/usb with
+    # a device cgroup rule so USB re-enumeration (replug/port reset) works:
+    # volumes:
+    #   - /dev/bus/usb:/dev/bus/usb
+    # device_cgroup_rules:
+    #   - "c 189:* rw"
+    environment:
+      MULTIMACD_UDS: "1"
+      BMCOND_ARGS: "${BMCOND_ARGS:--E 192.0.2.50}"
+      BMCOND_API_BIND: "127.0.0.1"
+    healthcheck:
+      test: ["CMD", "/usr/libexec/openccu-lite/radio-health.sh", "multimacd"]
+
+  rfd:
+    depends_on: !override
+      radio-init:
+        condition: service_completed_successfully
+      multimacd:
+        condition: service_healthy
+    devices: !reset []
+    environment:
+      MULTIMACD_UDS: "1"
+    healthcheck:
+      test: ["CMD", "/usr/libexec/openccu-lite/radio-health.sh", "rfd"]
+
+  hmipserver:
+    depends_on: !override
+      radio-init:
+        condition: service_completed_successfully
+      multimacd:
+        condition: service_healthy
+    devices: !reset []
+    environment:
+      MULTIMACD_UDS: "1"
+    healthcheck:
+      test: ["CMD", "/usr/libexec/openccu-lite/radio-health.sh", "hmipserver"]

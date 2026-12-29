@@ -128,6 +128,13 @@ Install the four matching examples from [quadlet/drop-ins](../quadlet/drop-ins/)
 under `~/.config/containers/systemd/openccu-<service>.container.d/uds.conf`
 for `radio-init`, `multimacd`, `rfd` and `hmipserver`. Remove any direct
 bmcond drop-in from hmipserver. Use the same UDS-capable image for all units.
+For Docker Compose, layer [compose.uds.example.yml](../compose.uds.example.yml)
+on top of `docker-compose.yml`:
+
+```sh
+BMCOND_ARGS="-E 192.0.2.50" \
+  docker compose -f docker-compose.yml -f compose.uds.example.yml up -d
+```
 
 Configure the physical radio only on multimacd. The example uses GPIO.
 For HB-RF-ETH replace the GPIO device mapping with host networking and
