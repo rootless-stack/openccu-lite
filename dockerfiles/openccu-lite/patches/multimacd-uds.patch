@@ -1,0 +1,342 @@
+diff --git a/src/multimacd/UpstreamCharConnection.cpp b/src/multimacd/UpstreamCharConnection.cpp
+index 8f8c275..e2de2b9 100644
+--- a/src/multimacd/UpstreamCharConnection.cpp
++++ b/src/multimacd/UpstreamCharConnection.cpp
+@@ -20,8 +20,11 @@
+ #include <fcntl.h>
+ #ifndef WIN32
+ #include <sys/ioctl.h>
++#include <sys/socket.h>
+ #include <sys/syscall.h>
++#include <sys/un.h>
+ #include <poll.h>
++#include <unistd.h>
+ #else
+ #define O_NONBLOCK 0
+ #include <io.h>
+@@ -39,6 +42,9 @@
+ UpstreamCharConnection::UpstreamCharConnection(Subsystem& subsystem) : _subsystem(subsystem)
+ {
+ 	_fd = -1;
++	_listenFd = -1;
++	_clientFd = -1;
++	_unixMode = false;
+ 	_exit = false;
+ }
+ 
+@@ -81,6 +87,60 @@ bool UpstreamCharConnection::Stop()
+ 
+ int UpstreamCharConnection::SetupDevices( const char* masterdev, const char* slavedev )
+ {
++#ifndef WIN32
++	if( strncmp( masterdev, "unix:", 5 ) == 0 )
++	{
++		std::string dir( masterdev + 5 );
++		while( dir.size() > 1 && dir[dir.size() - 1] == '/' )
++		{
++			dir.erase( dir.size() - 1 );
++		}
++		std::string sockPath = dir + "/" + slavedev + ".sock";
++
++		struct sockaddr_un addr;
++		memset( &addr, 0, sizeof(addr) );
++		if( sockPath.size() >= sizeof(addr.sun_path) )
++		{
++			LOG( Logger::LOG_WARNING, "UpstreamCharConnection unix socket path too long: %s", sockPath.c_str() );
++			return -1;
++		}
++
++		int fd = socket( AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0 );
++		if( fd < 0 )
++		{
++			LOG( Logger::LOG_WARNING, "UpstreamCharConnection could not create unix socket %s: %s", sockPath.c_str(), strerror( errno ) );
++			return -1;
++		}
++
++		unlink( sockPath.c_str() );
++		addr.sun_family = AF_UNIX;
++		memcpy( addr.sun_path, sockPath.c_str(), sockPath.size() + 1 );
++
++		if( bind( fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr) ) < 0 )
++		{
++			LOG( Logger::LOG_WARNING, "UpstreamCharConnection could not bind unix socket %s: %s", sockPath.c_str(), strerror( errno ) );
++			close( fd );
++			return -1;
++		}
++		chmod( sockPath.c_str(), 0660 );
++
++		if( listen( fd, 1 ) < 0 )
++		{
++			LOG( Logger::LOG_WARNING, "UpstreamCharConnection could not listen on unix socket %s: %s", sockPath.c_str(), strerror( errno ) );
++			close( fd );
++			unlink( sockPath.c_str() );
++			return -1;
++		}
++
++		_unixMode = true;
++		_listenFd = fd;
++		_clientFd = -1;
++		_socketPath = sockPath;
++		LOG( Logger::LOG_INFO, "UpstreamCharConnection listening on unix socket %s", _socketPath.c_str() );
++		return fd;
++	}
++#endif
++
+ 	int fd = open (masterdev, O_RDWR | O_NONBLOCK);
+ 	if (fd <= 0)
+ 	{
+@@ -106,32 +166,219 @@ void UpstreamCharConnection::OnUpstreamFrame( SerialFrame* frame )
+ 	LockGuard lock( _mutex );
+ 	{
+ 		size_t frameLength = frame->GetRawData( _txBuf, sizeof( _txBuf ) );
+-		size_t written = 0;
+-		while( written < frameLength )
++#ifndef WIN32
++		if( _unixMode )
+ 		{
+-			int count = write( _fd, _txBuf + written, frameLength - written );
+-			if( count < 0 )
++			if( _clientFd < 0 )
+ 			{
+-				LOG( Logger::LOG_WARNING, "UpstreamCharConnection slave device %s write error: %s", _slaveDevice.c_str(), strerror( errno ) ); 
+-				//Stop(); 
+-				break;
++				delete frame;
++				return;
+ 			}
+-			if( count == 0 )
++			size_t written = 0;
++			while( written < frameLength )
+ 			{
+-				LOG( Logger::LOG_WARNING, "UpstreamCharConnection slave device %s buffer overflow during write %s", _slaveDevice.c_str() ); 
+-				break;
++				ssize_t count = send( _clientFd, _txBuf + written, frameLength - written, MSG_NOSIGNAL );
++				if( count < 0 )
++				{
++					if( errno == EINTR )
++					{
++						continue;
++					}
++					if( errno == EAGAIN || errno == EWOULDBLOCK )
++					{
++						pollfd wpfd;
++						wpfd.fd = _clientFd;
++						wpfd.events = POLLOUT;
++						wpfd.revents = 0;
++						if( poll( &wpfd, 1, 200 ) > 0 && (wpfd.revents & POLLOUT) )
++						{
++							continue;
++						}
++					}
++					LOG( Logger::LOG_WARNING, "UpstreamCharConnection unix slave %s write error: %s", _slaveDevice.c_str(), strerror( errno ) );
++					break;
++				}
++				if( count == 0 )
++				{
++					break;
++				}
++				written += count;
++			}
++		}
++		else
++#endif
++		{
++			size_t written = 0;
++			while( written < frameLength )
++			{
++				int count = write( _fd, _txBuf + written, frameLength - written );
++				if( count < 0 )
++				{
++					LOG( Logger::LOG_WARNING, "UpstreamCharConnection slave device %s write error: %s", _slaveDevice.c_str(), strerror( errno ) );
++					//Stop();
++					break;
++				}
++				if( count == 0 )
++				{
++					LOG( Logger::LOG_WARNING, "UpstreamCharConnection slave device %s buffer overflow during write", _slaveDevice.c_str() );
++					break;
++				}
++				written += count;
+ 			}
+-			written += count;
+ 		}
+ 	}
+ 	LOG( Logger::LOG_DEBUG, "A<: %s", frame->ToString().c_str() );
+ 	delete frame;
+ }
+ 
++void UpstreamCharConnection::DisconnectUnixClient()
++{
++#ifndef WIN32
++	bool hadClient = false;
++	{
++		LockGuard lock( _mutex );
++		if( _clientFd >= 0 )
++		{
++			close( _clientFd );
++			_clientFd = -1;
++			hadClient = true;
++		}
++	}
++	if( hadClient )
++	{
++		LOG( Logger::LOG_INFO, "UpstreamCharConnection unix slave %s disconnected", _slaveDevice.c_str() );
++		_subsystem.UpstreamDisconnect( this );
++	}
++#endif
++}
++
++void UpstreamCharConnection::ThreadFunctionUnix()
++{
++#ifndef WIN32
++	LOG( Logger::LOG_DEBUG, "UpstreamCharConnection unix slave %s ThreadFunctionUnix() started Id=%ld", _slaveDevice.c_str(), (long)syscall(SYS_gettid) );
++
++	uint8_t buffer[1024];
++	size_t bufLength = 0;
++
++	while( !_exit )
++	{
++		if( _clientFd < 0 )
++		{
++			pollfd pfd;
++			pfd.fd = _listenFd;
++			pfd.events = POLLIN;
++			pfd.revents = 0;
++
++			int nEvents = poll( &pfd, 1, 1000 );
++			if( nEvents < 0 )
++			{
++				if( errno == EINTR )
++				{
++					continue;
++				}
++				LOG( Logger::LOG_WARNING, "UpstreamCharConnection unix slave %s accept poll error: %s", _slaveDevice.c_str(), strerror( errno ) );
++				break;
++			}
++			if( nEvents > 0 && (pfd.revents & POLLIN) )
++			{
++				int cfd = accept4( _listenFd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC );
++				if( cfd >= 0 )
++				{
++					{
++						LockGuard lock( _mutex );
++						_clientFd = cfd;
++					}
++					bufLength = 0;
++					LOG( Logger::LOG_INFO, "UpstreamCharConnection unix slave %s connected", _slaveDevice.c_str() );
++					_subsystem.UpstreamConnect( this );
++				}
++			}
++			continue;
++		}
++
++		pollfd pfd;
++		pfd.fd = _clientFd;
++		pfd.events = POLLIN | POLLERR | POLLHUP;
++		pfd.revents = 0;
++
++		int nEvents = poll( &pfd, 1, 1000 );
++		if( nEvents < 0 )
++		{
++			if( errno == EINTR )
++			{
++				continue;
++			}
++			LOG( Logger::LOG_WARNING, "UpstreamCharConnection unix slave %s poll error: %s", _slaveDevice.c_str(), strerror( errno ) );
++			break;
++		}
+ 
++		if( pfd.revents & POLLIN )
++		{
++			ssize_t count = read( _clientFd, buffer + bufLength, sizeof(buffer) - bufLength );
++			if( count == 0 )
++			{
++				bufLength = 0;
++				DisconnectUnixClient();
++				continue;
++			}
++			else if( count < 0 )
++			{
++				if( errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR )
++				{
++					LOG( Logger::LOG_WARNING, "UpstreamCharConnection unix slave %s read error: %s", _slaveDevice.c_str(), strerror( errno ) );
++					bufLength = 0;
++					DisconnectUnixClient();
++				}
++				continue;
++			}
++			else
++			{
++				bufLength += static_cast<size_t>(count);
++				while( bufLength )
++				{
++					size_t consumed = _subsystem.ConsumeDownstreamBytes( buffer, bufLength );
++					if( !consumed )
++					{
++						break;
++					}
++					bufLength -= consumed;
++					if( bufLength )
++					{
++						memmove( buffer, buffer + consumed, bufLength );
++					}
++				}
++			}
++		}
++
++		if( pfd.revents & (POLLERR | POLLHUP) )
++		{
++			bufLength = 0;
++			DisconnectUnixClient();
++		}
++	}
++
++	DisconnectUnixClient();
++	if( _listenFd >= 0 )
++	{
++		close( _listenFd );
++		_listenFd = -1;
++		_fd = -1;
++	}
++	if( !_socketPath.empty() )
++	{
++		unlink( _socketPath.c_str() );
++	}
++	LOG( Logger::LOG_DEBUG, "UpstreamCharConnection unix slave %s ThreadFunctionUnix() ended", _slaveDevice.c_str() );
++#endif
++}
+ 
+ void UpstreamCharConnection::ThreadFunction()
+ {
++	if( _unixMode )
++	{
++		ThreadFunctionUnix();
++		return;
++	}
+ #ifndef WIN32
+ 	LOG( Logger::LOG_DEBUG, "UpstreamCharConnection slave %s ThreadFunction() started Id=%d", _slaveDevice.c_str(), syscall(SYS_gettid) ); 
+ #endif
+diff --git a/src/multimacd/UpstreamCharConnection.h b/src/multimacd/UpstreamCharConnection.h
+index 6a25135..ae469f3 100644
+--- a/src/multimacd/UpstreamCharConnection.h
++++ b/src/multimacd/UpstreamCharConnection.h
+@@ -29,6 +29,8 @@ private:
+ 	};
+ 	int SetupDevices( const char* masterdev, const char* slavedev );
+ 	void ThreadFunction();
++	void ThreadFunctionUnix();
++	void DisconnectUnixClient();
+ 	static void sThreadFunction(void* arg)
+ 	{
+ 		reinterpret_cast<UpstreamCharConnection*>(arg)->ThreadFunction();
+@@ -41,6 +43,10 @@ private:
+ 
+ 	unsigned char _txBuf[1024];
+ 	int _fd;
++	int _listenFd;
++	int _clientFd;
++	bool _unixMode;
++	std::string _socketPath;
+ 	std::string _slaveDevice;
+ 	Subsystem& _subsystem;
+ };

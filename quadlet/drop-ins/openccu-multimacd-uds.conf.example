@@ -1,0 +1,23 @@
+# Optional experimental drop-in: driverless dual-protocol multimacd via bmcond
+# + Unix domain sockets (no host eq3_char_loop or pivccu DKMS required).
+# Copy to ~/.config/containers/systemd/openccu-multimacd.container.d/uds.conf
+# (pair with openccu-radio-init-radioless.conf, openccu-rfd-uds.conf, and
+# openccu-hmipserver-uds.conf).
+#
+# Do NOT pass --start-app to bmcond here: multimacd starts the coprocessor itself.
+# Examples:
+#   HB-RF-ETH:       Network=host, AddDevice= (clear), Environment="BMCOND_ARGS=-E 192.0.2.50"
+#   Pi GPIO UART:    AddDevice=/dev/ttyAMA0:/dev/ttyAMA0, Environment="BMCOND_ARGS=-t /dev/ttyAMA0"
+#   HmIP-RFUSB:      AddDevice=/dev/bus/usb:/dev/bus/usb, Environment="BMCOND_ARGS=-U 1b1f:c020"
+
+[Unit]
+ConditionPathExists=
+
+[Container]
+AddDevice=
+AddDevice=/dev/ttyAMA0:/dev/ttyAMA0
+Environment="BMCOND_ARGS=-t /dev/ttyAMA0"
+
+[Service]
+ExecStartPost=
+ExecStartPost=/bin/sh -c 'for i in $(seq 1 30); do [ -S "%t/openccu-lite/var/run/mmd/mmd_hmip.sock" ] && [ -S "%t/openccu-lite/var/run/mmd/mmd_bidcos.sock" ] && exit 0; sleep 1; done; exit 1'

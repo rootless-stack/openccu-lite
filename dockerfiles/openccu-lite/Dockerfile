@@ -59,6 +59,8 @@ RUN apt-get update && \
     install -d -o build -g build /src /out /out/bin /out/lib /out/overlay /out/licenses
 
 COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
+COPY --chown=build:build dockerfiles/openccu-lite/uds-pty-bridge.c /src/uds-pty-bridge.c
+COPY --chown=build:build dockerfiles/openccu-lite/patches /src/patches
 COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
 COPY --chown=build:build vendor/pivccu /src/pivccu
 COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
@@ -68,9 +70,11 @@ COPY --chown=build:build vendor/openccu-lite /src/openccu-lite
 USER build
 WORKDIR /src
 
-# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect)
+# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
+#    uds-pty-bridge (AF_UNIX <-> PTY bridge for eq3_char_loop-free multimacd),
 #    and tclrega.so (clean-room session check shim for Tcl addons)
 RUN gcc -O2 -fPIC -shared -Wall -Werror -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
+    gcc -O2 -Wall -Wextra -Werror -o /out/bin/uds-pty-bridge /src/uds-pty-bridge.c -lutil && \
     gcc -O2 -fPIC -shared -Wall -Wextra -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
 
 # 2. detect_radio_module (from vendor/pivccu)
@@ -114,6 +118,7 @@ RUN make -C /src/openccu-lite/buildroot-external/package/hmlangw \
 # 5. OpenCCU-Base: all radio daemons, Tcl modules, device types, HMServer/HMIPServer JARs
 RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
       https://git.openccu-lite.de/openccu-lite/OpenCCU-Base.git /src/openccu-base && \
+    git -C /src/openccu-base apply /src/patches/multimacd-uds.patch && \
     python3 /src/openccu-lite/buildroot-external/package/openccu-base/scripts/prune_source.py \
       /src/openccu-lite/buildroot-external/package/openccu-base/openccu-base-paths.txt \
       /src/openccu-base && \
@@ -205,6 +210,7 @@ COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
 COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
+COPY --from=native-builder /out/bin/uds-pty-bridge /usr/bin/uds-pty-bridge
 COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
 
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
@@ -241,7 +247,7 @@ RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
     ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \
     ldconfig && \
-    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /sbin/reboot \
+    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /usr/bin/uds-pty-bridge /sbin/reboot \
       /bin/detect_radio_module /bin/hmlangw \
       /bin/multimacd /bin/rfd /bin/hs485d /bin/hs485dLoader \
       /bin/eq3configcmd /bin/crypttool /bin/SetInterfaceClock \
