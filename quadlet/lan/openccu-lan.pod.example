@@ -1,0 +1,10 @@
+[Unit]
+Description=OpenCCU private RPC network
+PartOf=openccu.service
+Before=openccu.service
+
+[Pod]
+PodName=openccu-lan
+Network=pasta
+PublishPort=127.0.0.1:8183:18183
+UserNS=keep-id:uid=1000,gid=1000

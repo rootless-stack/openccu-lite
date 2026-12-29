@@ -8,6 +8,7 @@
 Rootless, multi-architecture (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a lean Homematic & Homematic IP central unit without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged` container.
 
 - **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy, Loom & Logic](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml) ([driverless `bmcond` override](compose.bmcond.example.yml))
+- [Experimental private LAN pod](docs/lan-pod.md) for Quadlet and Compose, including compatibility limits and rollback.
 - **Supported protocols:** Homematic IP (`HmIP-RF`), Homematic IP Wired (`HmIPW-DRAP`), classic Homematic (`BidCoS-RF`), classic Homematic Wired (`HMW-LGW`), and heating groups (`VirtualDevices`)
 - **Driverless HmIP option (experimental):** Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) so HmIP-only setups (`HB-RF-ETH`, `HmIP-RFUSB`, `HB-RF-USB(-2)`, or local UART such as `/dev/ttyAMA0`) can run **without installing any host DKMS kernel modules** — see [Driverless HmIP Mode](#driverless-hmip-mode-via-bmcond-no-host-dkms--experimental) below.
 

@@ -162,6 +162,8 @@ run_check \
     grep -q "HMServer.jar" /run/occulite/radio/hmipserver.env
     grep -q "VirtualDevices" /usr/local/etc/config/InterfacesList.xml
 
+    printf "%s\n" "$1" >/tmp/relay.tcl
+    /usr/bin/tclsh8.6 /tmp/relay.tcl &
     /usr/libexec/openccu-lite/run-occulited.sh &
     pid=$!
     trap "kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true" EXIT
@@ -175,8 +177,9 @@ run_check \
         sleep 1
     done
     curl -fsS -m 5 http://127.0.0.1:8183/api/meta/v1/version >/dev/null
+    curl -fsS -m 5 http://127.0.0.1:18183/api/meta/v1/version | grep -q "capabilities"
     curl -fsS -m 5 -X POST \
         -H "Content-Type: application/json" \
         -d "{\"method\":\"Event.poll\",\"params\":{\"_session_id_\":\"invalid\"}}" \
-        http://127.0.0.1:8183/api/homematic.cgi | grep -q "JSONRPCError"
-'
+        http://127.0.0.1:18183/api/homematic.cgi | grep -q "JSONRPCError"
+' sh "$(cat "$(dirname "$0")/../quadlet/lan/relay.tcl")"

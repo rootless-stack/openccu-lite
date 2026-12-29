@@ -1,0 +1,26 @@
+[Unit]
+Description=OpenCCU private API relay
+PartOf=openccu.service
+Before=openccu.service
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-lite:3
+ContainerName=openccu-relay
+Pod=openccu-lan.pod
+StartWithPod=false
+User=1000
+Group=1000
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+Volume=%h/config/relay.tcl:/relay.tcl:ro,z
+Exec=/usr/bin/tclsh8.6 /relay.tcl
+
+[Service]
+Restart=always
+RestartSec=3
+MemoryMax=64M
+
+[Install]
+WantedBy=openccu.service

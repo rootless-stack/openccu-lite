@@ -10,6 +10,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
+      - compose.lan.yml
       - dockerfiles/**
       - tests/**
       - vendor/**
@@ -21,6 +22,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
+      - compose.lan.yml
       - dockerfiles/**
       - tests/**
       - vendor/**
@@ -48,6 +50,8 @@ jobs:
           podman run --rm -v "$PWD/quadlet:/units:ro" \
             -e QUADLET_UNIT_DIRS=/units:/units/optional \
             "$PODMAN" /usr/libexec/podman/quadlet -dryrun -user >/dev/null
+      - name: Validate private pod and Compose with and without bmcond
+        run: tests/lan.sh
       - name: Validate docker-compose.yml
         run: |
           docker compose -f docker-compose.yml config --quiet
