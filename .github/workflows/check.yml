@@ -24,6 +24,7 @@ on:
       - vendor/**
       - .gitmodules
       - .github/workflows/check.yml
+  workflow_call:
   workflow_dispatch:
 
 permissions:
