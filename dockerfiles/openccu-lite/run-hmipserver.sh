@@ -3,7 +3,7 @@
 # VirtualDevices server. Runs HMIPServer.jar when an HmIP radio is planned,
 # or HMServer.jar (VirtualDevices only) when HmIP-RF is set to none.
 #
-# Optional experimental driverless mode: set BMCOND_ARGS (e.g. "-E 192.0.2.50"
+# Optional experimental driverless mode: set BMCOND_ARGS (e.g. "-E 192.0.2.50 --start-app"
 # for HB-RF-ETH or "-U 1b1f:c020" for HmIP-RFUSB) to run bmcond in-container
 # with a private PTY instead of host DKMS kernel modules.
 set -eu
@@ -71,6 +71,13 @@ if [ -n "${BMCOND_ARGS}" ]; then
     /etc/config_templates/crRFD.conf >/var/etc/crRFD.conf
   sed -i "/^Legacy\.BindAddress=/d" /var/etc/crRFD.conf
   echo "Legacy.BindAddress=127.0.0.1" >>/var/etc/crRFD.conf
+
+  # occulited radio run removes HmIP-RF when no host kernel radio module is
+  # present; restore the entry so occulited proxies HmIP-RF to HMIPServer.
+  IFACES="/usr/local/etc/config/InterfacesList.xml"
+  if [ -f "${IFACES}" ] && ! grep -q '<name>HmIP-RF<' "${IFACES}"; then
+    sed -i 's|</interfaces>|<ipc><name>HmIP-RF</name><url>xmlrpc://127.0.0.1:32010</url><info>HmIP-RF</info></ipc>\n&|' "${IFACES}"
+  fi
 
   ARCH="$(uname -m)"
   HMIP_JAVA_OPTS="-Dos.arch=${ARCH} -Dgnu.io.rxtx.SerialPorts=${BMCOND_UART} -Xmx${HMIP_MAXHEAP_MB:-384}m -Dio.netty.tryReflectionSetAccessible=true --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/sun.nio.ch=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED"

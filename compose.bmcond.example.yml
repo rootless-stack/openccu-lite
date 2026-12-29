@@ -2,8 +2,8 @@
 # (no host DKMS kernel modules required).
 #
 # Usage:
-#   BMCOND_ARGS="-E 192.0.2.50" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
-#   # or for HmIP-RFUSB (add /dev/bus/usb device below):
+#   BMCOND_ARGS="-E 192.0.2.50 --start-app" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+#   # or for HmIP-RFUSB (switch hmipserver devices to !override /dev/bus/usb below):
 #   BMCOND_ARGS="-U 1b1f:c020" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
 
 services:
@@ -14,14 +14,21 @@ services:
     profiles: ["disabled"]
 
   rfd:
+    depends_on: !override
+      radio-init:
+        condition: service_completed_successfully
     devices: !reset []
 
   hmipserver:
+    depends_on: !override
+      radio-init:
+        condition: service_completed_successfully
+    # For HmIP-RFUSB / HB-RF-USB(-2) over libusb, replace `devices: !reset []`
+    # with the `!override` block below:
     devices: !reset []
-    # Uncomment for HmIP-RFUSB / HB-RF-USB(-2) over libusb:
-    # devices:
+    # devices: !override
     #   - /dev/bus/usb:/dev/bus/usb
     environment:
       TZ: "${TZ:-Europe/Berlin}"
-      BMCOND_ARGS: "${BMCOND_ARGS:--E 192.0.2.50}"
+      BMCOND_ARGS: "${BMCOND_ARGS:--E 192.0.2.50 --start-app}"
       BMCOND_API_BIND: "127.0.0.1"

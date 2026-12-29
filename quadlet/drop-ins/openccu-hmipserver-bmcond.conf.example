@@ -4,8 +4,8 @@
 # not require /dev/raw-uart).
 #
 # Supported HmIP-only targets:
-#   HB-RF-ETH (no host devices):   Environment=BMCOND_ARGS=-E 192.0.2.50
-#   HmIP-RFUSB (USB passthrough):  Environment=BMCOND_ARGS=-U 1b1f:c020
+#   HB-RF-ETH (no host devices):   Environment="BMCOND_ARGS=-E 192.0.2.50 --start-app"
+#   HmIP-RFUSB (USB passthrough):  Environment="BMCOND_ARGS=-U 1b1f:c020"
 #                                  AddDevice=/dev/bus/usb:/dev/bus/usb
 
 [Unit]
@@ -13,6 +13,6 @@ ConditionPathExists=
 
 [Container]
 AddDevice=
-Environment=BMCOND_ARGS=-E 192.0.2.50
+Environment="BMCOND_ARGS=-E 192.0.2.50 --start-app"
 # Uncomment for HmIP-RFUSB / HB-RF-USB(-2) over libusb:
 # AddDevice=/dev/bus/usb:/dev/bus/usb

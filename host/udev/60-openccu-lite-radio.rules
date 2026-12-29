@@ -11,5 +11,6 @@ SUBSYSTEM=="eq3loop", KERNEL=="eq3loop|mmd_hmip|mmd_bidcos", GROUP="openccu-svc"
 # HM-CFG-USB-2 classic BidCoS USB adapter (accessed directly via libusb by rfd)
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1b1f", ATTRS{idProduct}=="c00f", GROUP="openccu-svc", MODE="0660"
 
-# HmIP-RFUSB / HmIP-RFUSB-TK USB stick (fallback ttyUSB access if not bound to raw-uart)
+# HmIP-RFUSB / HmIP-RFUSB-TK USB stick (libusb access for bmcond -U, plus fallback ttyUSB)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1b1f", ATTRS{idProduct}=="c020", GROUP="openccu-svc", MODE="0660"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1b1f", ATTRS{idProduct}=="c020", GROUP="openccu-svc", MODE="0660"

@@ -9,6 +9,7 @@ on:
       - quadlet/**
       - systemd/**
       - docker-compose.yml
+      - compose.bmcond.example.yml
       - dockerfiles/**
       - tests/**
       - vendor/**
@@ -19,6 +20,7 @@ on:
       - quadlet/**
       - systemd/**
       - docker-compose.yml
+      - compose.bmcond.example.yml
       - dockerfiles/**
       - tests/**
       - vendor/**
@@ -47,7 +49,9 @@ jobs:
             -e QUADLET_UNIT_DIRS=/units:/units/optional \
             "$PODMAN" /usr/libexec/podman/quadlet -dryrun -user >/dev/null
       - name: Validate docker-compose.yml
-        run: docker compose -f docker-compose.yml config --quiet
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f compose.bmcond.example.yml config --quiet
 
   lint:
     runs-on: ubuntu-26.04
