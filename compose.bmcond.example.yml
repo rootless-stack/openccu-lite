@@ -2,9 +2,12 @@
 # (no host DKMS kernel modules required).
 #
 # Usage:
+#   # HB-RF-ETH (no host devices):
 #   BMCOND_ARGS="-E 192.0.2.50 --start-app" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
-#   # or for HmIP-RFUSB (switch hmipserver devices to !override /dev/bus/usb below):
-#   BMCOND_ARGS="-U 1b1f:c020" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+#   # USB adapters (also uncomment volumes + device_cgroup_rules below):
+#   #   HmIP-RFUSB:  BMCOND_ARGS="-U 1b1f:c020"
+#   #   HB-RF-USB:   BMCOND_ARGS="-U 0403:6f70 --start-app"
+#   #   HB-RF-USB-2: BMCOND_ARGS="-U 10c4:8c07 --start-app"
 
 services:
   radio-init:
@@ -23,11 +26,13 @@ services:
     depends_on: !override
       radio-init:
         condition: service_completed_successfully
-    # For HmIP-RFUSB / HB-RF-USB(-2) over libusb, replace `devices: !reset []`
-    # with the `!override` block below:
     devices: !reset []
-    # devices: !override
+    # For HmIP-RFUSB / HB-RF-USB(-2) over libusb, bind-mount /dev/bus/usb with
+    # a device cgroup rule so USB re-enumeration (replug/port reset) works:
+    # volumes:
     #   - /dev/bus/usb:/dev/bus/usb
+    # device_cgroup_rules:
+    #   - "c 189:* rw"
     environment:
       TZ: "${TZ:-Europe/Berlin}"
       BMCOND_ARGS: "${BMCOND_ARGS:--E 192.0.2.50 --start-app}"

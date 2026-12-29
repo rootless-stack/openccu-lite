@@ -14,3 +14,7 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="1b1f", ATTRS{idProduct}=="c00f", GROUP="open
 # HmIP-RFUSB / HmIP-RFUSB-TK USB stick (libusb access for bmcond -U, plus fallback ttyUSB)
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1b1f", ATTRS{idProduct}=="c020", GROUP="openccu-svc", MODE="0660"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1b1f", ATTRS{idProduct}=="c020", GROUP="openccu-svc", MODE="0660"
+
+# HB-RF-USB (0403:6f70) and HB-RF-USB-2 (10c4:8c07) accessed via libusb in bmcond -U mode
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6f70", GROUP="openccu-svc", MODE="0660"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="8c07", GROUP="openccu-svc", MODE="0660"

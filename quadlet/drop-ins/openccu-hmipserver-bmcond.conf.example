@@ -6,6 +6,8 @@
 # Supported HmIP-only targets:
 #   HB-RF-ETH (no host devices):   Environment="BMCOND_ARGS=-E 192.0.2.50 --start-app"
 #   HmIP-RFUSB (USB passthrough):  Environment="BMCOND_ARGS=-U 1b1f:c020"
+#   HB-RF-USB (USB passthrough):   Environment="BMCOND_ARGS=-U 0403:6f70 --start-app"
+#   HB-RF-USB-2 (USB passthrough): Environment="BMCOND_ARGS=-U 10c4:8c07 --start-app"
 #                                  AddDevice=/dev/bus/usb:/dev/bus/usb
 
 [Unit]
