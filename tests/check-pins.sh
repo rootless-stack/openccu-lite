@@ -21,27 +21,28 @@ check_eq() {
     printf 'OK:   %s=%s\n' "$name" "$got"
 }
 
-tag_of() {
-    dir=$1
-    if tag=$(git -C "$dir" describe --tags --exact-match 2>/dev/null); then
-        printf '%s\n' "$tag"
-        return 0
-    fi
+check_tag_at_head() {
+    name=$1 dir=$2 want=$3
     head=$(git -C "$dir" rev-parse HEAD)
-    tag=$(git -C "$dir" ls-remote --tags origin \
-        | awk -v h="$head" '$1 == h { t = $2; sub(/^refs\/tags\//, "", t); sub(/\^\{\}$/, "", t); print t; exit }')
-    if [ -z "$tag" ]; then
-        printf 'FAIL: no tag matches HEAD (%s) in %s\n' "$head" "$dir" >&2
+    if got=$(git -C "$dir" rev-parse --verify "${want}^{commit}" 2>/dev/null); then
+        if [ "$got" = "$head" ]; then
+            printf 'OK:   %s=%s (%s)\n' "$name" "$want" "$head"
+            return 0
+        fi
+        printf 'FAIL: %s mismatch: HEAD=%s tag %s=%s\n' "$name" "$head" "$want" "$got" >&2
         exit 1
     fi
-    printf '%s\n' "$tag"
+    got=$(git -C "$dir" ls-remote --tags origin "refs/tags/${want}" "refs/tags/${want}^{}" \
+        | awk '{ sha = $1 } END { print sha }')
+    if [ "$got" != "$head" ]; then
+        printf 'FAIL: %s mismatch: HEAD=%s tag %s=%s\n' "$name" "$head" "$want" "${got:-<missing>}" >&2
+        exit 1
+    fi
+    printf 'OK:   %s=%s (%s)\n' "$name" "$want" "$head"
 }
 
 occ_commit=$(git -C "$repo/vendor/occulited" rev-parse HEAD)
-pivccu_tag=$(tag_of "$repo/vendor/pivccu")
 hmcfgusb_commit=$(git -C "$repo/vendor/hmcfgusb" rev-parse HEAD)
-loom_tag=$(tag_of "$repo/vendor/openccu-loom")
-logic_tag=$(tag_of "$repo/vendor/lite-addon-logic")
 
 lite_ver=$(sed -n 's/^VERSION=//p' "$repo/vendor/openccu-lite/LITE-VERSION" | head -n 1)
 base_compat=$(sed -n 's/^BASE=//p' "$repo/vendor/openccu-lite/LITE-VERSION" | head -n 1)
@@ -53,7 +54,7 @@ check_eq OCCULITED_VERSION    "$(arg_val "$df_lite" OCCULITED_VERSION)"    "$occ
 check_eq LITE_VERSION         "$(arg_val "$df_lite" LITE_VERSION)"         "$lite_ver"
 check_eq BASE_VERSION         "$(arg_val "$df_lite" BASE_VERSION)"         "$base_compat"
 check_eq OPENCCU_BASE_VERSION "$(arg_val "$df_lite" OPENCCU_BASE_VERSION)" "$base_tag"
-check_eq PIVCCU_SUBMODULE     "$pivccu_tag"                                "$want_pivccu"
+check_tag_at_head PIVCCU_SUBMODULE "$repo/vendor/pivccu"           "$want_pivccu"
 check_eq HMCFGUSB_SUBMODULE   "$hmcfgusb_commit"                           "$want_hmcfgusb"
-check_eq LOOM_VERSION         "v$(arg_val "$df_loom" LOOM_VERSION)"        "$loom_tag"
-check_eq LOGIC_VERSION        "v$(arg_val "$df_logic" LOGIC_VERSION)"      "$logic_tag"
+check_tag_at_head LOOM_VERSION     "$repo/vendor/openccu-loom"     "v$(arg_val "$df_loom" LOOM_VERSION)"
+check_tag_at_head LOGIC_VERSION    "$repo/vendor/lite-addon-logic" "v$(arg_val "$df_logic" LOGIC_VERSION)"
