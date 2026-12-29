@@ -15,7 +15,7 @@ if [ -z "${BMCOND_ARGS}" ] && [ ! -e /run/occulite/radio/hmipserver.enabled ]; t
   exit 0
 fi
 
-if [ -e /run/occulite/radio/hmipserver.fatal ]; then
+if [ -z "${BMCOND_ARGS}" ] && [ -e /run/occulite/radio/hmipserver.fatal ]; then
   echo "openccu-hmipserver: halted by fatal radio marker (/run/occulite/radio/hmipserver.fatal)" >&2
   cat /run/occulite/radio/hmipserver.fatal >&2 || true
   exit 0
