@@ -8,7 +8,7 @@
 #   HmIP-RFUSB (USB passthrough):  Environment="BMCOND_ARGS=-U 1b1f:c020"
 #   HB-RF-USB (USB passthrough):   Environment="BMCOND_ARGS=-U 0403:6f70 --start-app"
 #   HB-RF-USB-2 (USB passthrough): Environment="BMCOND_ARGS=-U 10c4:8c07 --start-app"
-#                                  AddDevice=/dev/bus/usb:/dev/bus/usb
+#                                  Volume=/dev/bus/usb:/dev/bus/usb
 
 [Unit]
 ConditionPathExists=
@@ -16,5 +16,6 @@ ConditionPathExists=
 [Container]
 AddDevice=
 Environment="BMCOND_ARGS=-E 192.0.2.50 --start-app"
-# Uncomment for HmIP-RFUSB / HB-RF-USB(-2) over libusb:
-# AddDevice=/dev/bus/usb:/dev/bus/usb
+# Uncomment for HmIP-RFUSB / HB-RF-USB(-2) over libusb (Volume= rather than
+# AddDevice= so USB re-enumeration after port reset/replug recovers):
+# Volume=/dev/bus/usb:/dev/bus/usb
