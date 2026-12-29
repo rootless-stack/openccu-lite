@@ -71,7 +71,7 @@
  		_ = os.MkdirAll(d.path(cfg+"/rfd"), 0o755)
  		OwnTree(d.path(cfg+"/rfd"), "rfd", "rfd")
  		// the security keys: rfd writes the file in place on a key change and creates it if it
-@@ -77,8 +77,12 @@
+@@ -77,8 +77,14 @@
  			return err
  		}
  		if p.RFDLocal {
@@ -83,10 +83,20 @@
 +			}
 +			if !isNode(d, node) {
 +				return fmt.Errorf("%s is missing (multimacd not up?)", node)
++			}
++			if !p.MultimacdUDS {
++				nodeGroup(d, "mmd-bidcos", "/dev/mmd_bidcos")
  			}
- 			nodeGroup(d, "mmd-bidcos", "/dev/mmd_bidcos")
+-			nodeGroup(d, "mmd-bidcos", "/dev/mmd_bidcos")
  		}
-@@ -171,7 +175,7 @@
+@@ -167,11 +173,13 @@
+ 				_ = os.Remove(l)
+ 			}
+ 		}
+-		nodeGroup(d, "mmd-hmip", "/dev/mmd_hmip")
++		if !p.MultimacdUDS {
++			nodeGroup(d, "mmd-hmip", "/dev/mmd_hmip")
++		}
  		nodeGroup(d, "raw-uart", rawUARTNodes(d)...)
  	case "hs485d":
  		Own(d.path(cfg+"/hs485d.conf"), "root", "hs485d", 0o640)
@@ -95,7 +105,7 @@
  		// B-165: the file hs485d writes its registered XML-RPC callbacks into, as rfd has one.
  		// It has to exist on the real /var before the unit starts, because the unit shows the
  		// daemon a /var of its own and binds this file in: a missing bind source is skipped, and
-@@ -212,12 +216,12 @@
+@@ -212,12 +220,12 @@
  // /etc/config carries: that file is the boot render's own output plus what the pages wrote into
  // it, so re-rendering keeps the plan and cannot drop what the user configured. An empty or
  // unreadable /etc/config file changes nothing - a run that wrote a /var file is not undone here.
