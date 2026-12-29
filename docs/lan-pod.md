@@ -94,9 +94,13 @@ See [bmcond transports](../vendor/bmcond/README.md) for adapter options.
   legacy XML-RPC ports are required.
 - Loom discovery is independent of the eQ-3 broadcasts and SSDP inside
   occulited.
-- The optional Logic add-on requires shared loopback for RPC and its UI.
-  Keep host mode if using Logic. A host-based Logic installation cannot
-  register its loopback RPC endpoint in the private namespace.
+- **Optional Logic add-on:** `openccu-logic` binds its UI (`127.0.0.1:8301`)
+  and `"Logic"` RPC interface (`127.0.0.1:31310`) on loopback only, so it
+  cannot stay on host networking while `occulited` is in the private pod. To
+  use Logic with the private pod, run `openccu-logic` **inside** `openccu-lan.pod`
+  (install `member.conf` into `openccu-logic.container.d/lan.conf` and
+  uncomment `PublishPort=127.0.0.1:8301:18301` in `openccu-lan.pod`);
+  `relay.tcl` forwards `18301 → 127.0.0.1:8301` for Caddy.
 
 ## Quadlet
 

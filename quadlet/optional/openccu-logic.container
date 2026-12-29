@@ -31,9 +31,9 @@ Image=ghcr.io/rootless-stack/openccu-logic:1
 AutoUpdate=registry
 ContainerName=openccu-logic
 Network=host
-User=65532
-Group=65532
-UserNS=keep-id:uid=65532,gid=65532
+User=1000
+Group=1000
+UserNS=keep-id:uid=1000,gid=1000
 DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
