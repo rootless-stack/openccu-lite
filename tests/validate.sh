@@ -210,7 +210,7 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
     for name in BidCos-RF HmIP-RF VirtualDevices; do
         test "$(grep -c "<name>$name</name>" /etc/config/InterfacesList.xml)" = 1
     done
-    grep -qx "Adapter.1.Port=/tmp/mmd_hmip" /var/etc/crRFD.conf
+    grep -qx "Adapter.1.Port=/tmp/radio/mmd_hmip" /var/etc/crRFD.conf
     grep -qx "Legacy.BindAddress=127.0.0.1" /var/etc/crRFD.conf
     if BMCOND_ARGS=conflict ./run-hmipserver.sh; then exit 1; fi
     if MULTIMACD_UDS=invalid ./run-rfd.sh; then exit 1; fi
@@ -221,7 +221,8 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
     # Without a radio, upstream still creates sockets. This is not readiness.
     /bin/multimacd -f /var/etc/multimacd.conf -l 2 -c >/tmp/mmd.log 2>&1 &
     mmd=$!
-    echo "$mmd" >/tmp/radio-daemon.pid
+    install -d -m 0700 /tmp/radio
+    echo "$mmd" >/tmp/radio/daemon.pid
     for i in $(seq 1 10); do
         if [ -S /var/run/mmd/mmd_bidcos.sock ] && [ -S /var/run/mmd/mmd_hmip.sock ]; then break; fi
         sleep 1
@@ -251,20 +252,20 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
     wrapper=$!
     wait_client mmd_bidcos
     grep -qx "Name = test-gateway" /var/etc/rfd.conf
-    grep -qx "ComPortFile = /tmp/mmd_bidcos" /var/etc/rfd.conf
+    grep -qx "ComPortFile = /tmp/radio/mmd_bidcos" /var/etc/rfd.conf
     grep -qx "ComPortFile = /dev/mmd_bidcos" /etc/config/rfd.conf
     test -f /etc/config/keys
     test -f /etc/config/ids
     kill "$wrapper"
     wait "$wrapper"
-    test ! -L /tmp/mmd_bidcos
+    test ! -L /tmp/radio/mmd_bidcos
     before=0
     ./run-hmipserver.sh >/tmp/java.log 2>&1 &
     wrapper=$!
     wait_client mmd_hmip
-    kill "$(cat /tmp/radio-helper.pid)"
+    kill "$(cat /tmp/radio/helper.pid)"
     if wait "$wrapper"; then exit 1; fi
-    test ! -L /tmp/mmd_hmip
+    test ! -L /tmp/radio/mmd_hmip
     kill "$mmd"
     wait "$mmd" || true
 ' <"$(dirname "$0")/uds-multimacd.pl"

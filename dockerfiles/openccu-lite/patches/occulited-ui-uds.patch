@@ -103,14 +103,14 @@
 +        state.plan.hmipserver_jar = 'HMIPServer.jar';
 +        delete state.plan.hmip;
 +        delete state.plan.hmrf;
-+        state.plan.hmipserver.node = '/tmp/mmd_hmip';
-+        state.plan.rfd.node = '/tmp/mmd_bidcos';
++        state.plan.hmipserver.node = '/tmp/radio/mmd_hmip';
++        state.plan.rfd.node = '/tmp/radio/mmd_bidcos';
 +        await route.fulfill({response, json: state});
 +    });
 +    await page.goto('/radio');
 +    const card = page.locator('[data-transport="multimacd-uds"]');
-+    await expect(card).toContainText('/tmp/mmd_hmip');
-+    await expect(card).toContainText('/tmp/mmd_bidcos');
++    await expect(card).toContainText('/tmp/radio/mmd_hmip');
++    await expect(card).toContainText('/tmp/radio/mmd_bidcos');
 +    await expect(page.locator('[data-notice="no-hmip-module"]')).toHaveCount(0);
 +    await expect(page.getByRole('button', {name: 'Apply changes'})).toHaveCount(0);
 +});

@@ -45,10 +45,10 @@ if [ -n "${MULTIMACD_UDS}" ]; then
   COPRO_DEV=/dev/raw-uart
   if [ -n "$BMCOND_ARGS" ]; then
     start_bmcond
-    COPRO_DEV=/tmp/bmcond-uart
+    COPRO_DEV=/tmp/radio/bmcond-uart
   else
     [ -c "$COPRO_DEV" ] || { echo "Missing $COPRO_DEV" >&2; exit 1; }
-    echo "$$" >/tmp/radio-daemon.pid
+    echo "$$" >/tmp/radio/daemon.pid
   fi
   sed -i "s|^Coprocessor Device Path = .*|Coprocessor Device Path = $COPRO_DEV|" /var/etc/multimacd.conf
   run_radio /bin/multimacd -f /var/etc/multimacd.conf -l "$LOGLEVEL" -c

@@ -6,6 +6,8 @@ case "${MULTIMACD_UDS:-}" in
   *) echo "Invalid MULTIMACD_UDS (expected 1 or 0)" >&2; exit 2 ;;
 esac
 export MULTIMACD_UDS
+RADIO_RUN_DIR=/tmp/radio
+install -d -m 0700 "$RADIO_RUN_DIR"
 HELPER_PID=""
 DAEMON_PID=""
 
@@ -28,7 +30,7 @@ start_radio_helper() {
   HELPER_PID=$!
   trap stop_radio EXIT
   trap 'exit 0' TERM INT
-  echo "$HELPER_PID" >/tmp/radio-helper.pid
+  echo "$HELPER_PID" >"$RADIO_RUN_DIR/helper.pid"
   i=0
   while [ "$i" -lt 30 ]; do
     if ! kill -0 "$HELPER_PID" 2>/dev/null; then
@@ -48,12 +50,12 @@ start_bmcond() {
   # BMCOND_ARGS is a whitespace-separated list of options.
   set -f
   # shellcheck disable=SC2086
-  start_radio_helper /tmp/bmcond-uart /usr/bin/busmatic-concentrator ${BMCOND_ARGS} --raw-uart=/tmp/bmcond-uart
+  start_radio_helper "$RADIO_RUN_DIR/bmcond-uart" /usr/bin/busmatic-concentrator ${BMCOND_ARGS} --raw-uart="$RADIO_RUN_DIR/bmcond-uart"
   set +f
 }
 
 start_bridge() {
-  start_radio_helper "/tmp/$1" /usr/bin/uds-pty-bridge "/var/run/mmd/$1.sock" "/tmp/$1"
+  start_radio_helper "$RADIO_RUN_DIR/$1" /usr/bin/uds-pty-bridge "/var/run/mmd/$1.sock" "$RADIO_RUN_DIR/$1"
 }
 
 run_radio() {
@@ -62,7 +64,7 @@ run_radio() {
   fi
   "$@" &
   DAEMON_PID=$!
-  echo "$DAEMON_PID" >/tmp/radio-daemon.pid
+  echo "$DAEMON_PID" >"$RADIO_RUN_DIR/daemon.pid"
   while kill -0 "$DAEMON_PID" 2>/dev/null && kill -0 "$HELPER_PID" 2>/dev/null; do
     sleep 1 &
     wait $! || true

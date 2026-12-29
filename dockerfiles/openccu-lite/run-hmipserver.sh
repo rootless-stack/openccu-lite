@@ -42,7 +42,7 @@ HMIP_CLASS="de.eq3.ccu.server.ip.HMIPServer"
 HMIP_ARGS="/var/etc/crRFD.conf /var/etc/HMServer.conf"
 
 if [ -n "$BMCOND_ARGS" ]; then
-  RADIO_PTY=/tmp/bmcond-uart
+  RADIO_PTY=/tmp/radio/bmcond-uart
   start_bmcond
   cp /etc/config_templates/log4j2.xml /var/etc/log4j2.xml
   cp /etc/HMServer.conf /var/etc/HMServer.conf
@@ -67,7 +67,7 @@ if [ -n "$BMCOND_ARGS" ]; then
   HMIP_JAVA_OPTS="-Dos.arch=${ARCH} -Dgnu.io.rxtx.SerialPorts=${RADIO_PTY} -Xmx${HMIP_MAXHEAP_MB:-384}m -Dio.netty.tryReflectionSetAccessible=true --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/sun.nio.ch=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED"
 else
   if [ -n "$MULTIMACD_UDS" ]; then
-    grep -qx 'Adapter.1.Port=/tmp/mmd_hmip' /var/etc/crRFD.conf
+    grep -qx 'Adapter.1.Port=/tmp/radio/mmd_hmip' /var/etc/crRFD.conf
     rm -f /var/status/HMServerStarted
     start_bridge mmd_hmip
   fi

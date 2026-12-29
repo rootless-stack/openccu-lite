@@ -19,8 +19,8 @@
 +			return r, errors.New("multimacd UDS requires normal radio mode")
 +		}
 +		p.Multimacd = Daemon{Run: true, Node: "/dev/raw-uart", Reason: "external UART via multimacd UDS"}
-+		p.RFD = Daemon{Run: true, Node: "/tmp/mmd_bidcos", Reason: "BidCos-RF via multimacd UDS"}
-+		p.HmIPServer = Daemon{Run: true, Node: "/tmp/mmd_hmip", Reason: "HmIP via multimacd UDS"}
++		p.RFD = Daemon{Run: true, Node: "/tmp/radio/mmd_bidcos", Reason: "BidCos-RF via multimacd UDS"}
++		p.HmIPServer = Daemon{Run: true, Node: "/tmp/radio/mmd_hmip", Reason: "HmIP via multimacd UDS"}
 +		p.RFDConf, p.RFDLocal, p.RFDUSBAdapter = editRFDConf(in.RFDConf, in.RFDConfExists, in.TemplateRFDConf, nil, true)
 +		p.RFDLANGateway = gatewayRe.MatchString(p.RFDConf)
 +		p.HmIPServerJar, p.HmIPServerHmIP, p.HmIPServerAdvanced = JarHMIPServer, true, true

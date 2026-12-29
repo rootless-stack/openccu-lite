@@ -30,7 +30,7 @@ fi
 /usr/bin/occulited radio prep rfd
 if [ -n "$MULTIMACD_UDS" ]; then
   # Refuse a stale or mismatched radio plan before starting rfd.
-  grep -qx 'ComPortFile = /tmp/mmd_bidcos' /var/etc/rfd.conf || {
+  grep -qx 'ComPortFile = /tmp/radio/mmd_bidcos' /var/etc/rfd.conf || {
     echo "No local BidCos interface in UDS radio plan" >&2
     exit 1
   }
