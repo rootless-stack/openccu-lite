@@ -201,3 +201,26 @@
  		Multimacd:  ConnDaemon{Run: p.Multimacd.Run, Node: p.Multimacd.Node, Reason: p.Multimacd.Reason},
  		RFD:        ConnDaemon{Run: p.RFD.Run, Node: p.RFD.Node, Reason: p.RFD.Reason},
  		HmIPServer: ConnDaemon{Run: p.HmIPServer.Run, Node: p.HmIPServer.Node, Reason: p.HmIPServer.Reason}, HmIPServerJar: p.HmIPServerJar,
+diff --git a/internal/radio/transmitter.go b/internal/radio/transmitter.go
+index 07f703a..30a7826 100644
+--- a/internal/radio/transmitter.go
++++ b/internal/radio/transmitter.go
+@@ -16,6 +16,18 @@ func (p Plan) Transmitter(iface, address, typ string, hmipEntries int) (key, nam
+ 	module := func(r *Role) (string, string) {
+ 		return "module:" + r.Serial, strings.TrimSpace(r.Hardware + " " + r.Serial)
+ 	}
++	if p.MultimacdUDS {
++		switch iface {
++		case "HmIP-RF":
++			if strings.EqualFold(typ, "HMIP_CCU2") {
++				return "multimacd-uds", "multimacd (UDS)"
++			}
++		case "BidCos-RF":
++			if p.RFDLocal && strings.EqualFold(typ, "CCU2") {
++				return "multimacd-uds", "multimacd (UDS)"
++			}
++		}
++	}
+ 	switch iface {
+ 	case "HmIP-RF":
+ 		if p.HmIP != nil && (strings.EqualFold(address, p.HmIP.SGTIN) || (hmipEntries == 1 && p.HmIP.SGTIN == "")) {
