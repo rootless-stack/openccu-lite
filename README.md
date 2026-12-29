@@ -7,14 +7,15 @@
 
 Rootless, multi-architecture (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a lean Homematic & Homematic IP central unit without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged` container.
 
-- **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy, Loom & Logic](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml)
+- **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy, Loom & Logic](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml) ([driverless `bmcond` override](compose.bmcond.example.yml))
 - **Supported protocols:** Homematic IP (`HmIP-RF`), Homematic IP Wired (`HmIPW-DRAP`), classic Homematic (`BidCoS-RF`), classic Homematic Wired (`HMW-LGW`), and heating groups (`VirtualDevices`)
+- **Driverless HmIP option (experimental):** Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) so HmIP-only setups (`HB-RF-ETH`, `HmIP-RFUSB`, `HB-RF-USB(-2)`, or local UART such as `/dev/ttyAMA0`) can run **without installing any host DKMS kernel modules** — see [Driverless HmIP Mode](#driverless-hmip-mode-via-bmcond-no-host-dkms--experimental) below.
 
 ### Container Images Built in This Repository
 
 | Image | Architectures | Tags | Role |
 | --- | --- | --- | --- |
-| [`ghcr.io/rootless-stack/openccu-lite`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) | `amd64`, `arm64`, `arm/v7` | `:3`, `:3.0`, `:3.0.2` | Core OpenCCU-Lite stack (`radio-init`, `multimacd`, `rfd`, `hmipserver`, `hs485d`, `hmlangw`, `occulited`) |
+| [`ghcr.io/rootless-stack/openccu-lite`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) | `amd64`, `arm64`, `arm/v7` | `:3`, `:3.0`, `:3.0.3` | Core OpenCCU-Lite stack (`radio-init`, `multimacd`, `rfd`, `hmipserver`, `hs485d`, `hmlangw`, `occulited`, bundled `bmcond`) |
 | [`ghcr.io/rootless-stack/openccu-loom`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-loom) | `amd64`, `arm64`, `arm/v7` | `:0`, `:0.126`, `:0.126.0` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge for Home Assistant (`Homematic(IP) Local` Loom backend / MQTT Discovery), REST/WebSocket, MCP, and Matter |
 | [`ghcr.io/rootless-stack/openccu-logic`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-logic) | `amd64`, `arm64`, `arm/v7` | `:1`, `:1.0.0-rc.0` | Optional [Logic](https://git.openccu-lite.de/openccu-lite/lite-addon-logic) engine for CCU-style programs & system variables imported from `homematic.regadom` |
 
@@ -26,9 +27,11 @@ All three images are built from source in this repository and signed with Sigsto
 
 ### Step 1 — Prepare the Host
 
-Local GPIO or USB radio modules (`RPI-RF-MOD`, `HM-MOD-RPI-PCB`, `HmIP-RFUSB`, `HB-RF-USB(-2)`, `HB-RF-ETH`) use the [piVCCU](https://github.com/alexreinert/piVCCU) kernel drivers (`pivccu-modules-dkms`).
+Pick how the container talks to your radio hardware:
 
-> **No DKMS needed?** Skip step 1a if you only use LAN gateways (`HM-LGW`, `HMW-LGW`), `HM-CFG-USB-2`, or the experimental driverless `bmcond` drop-in ([openccu-hmipserver-bmcond.conf.example](quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example) / [compose.bmcond.example.yml](compose.bmcond.example.yml)) — see [docs/radio-modules.md](docs/radio-modules.md).
+- **Standard (BidCoS-RF + HmIP-RF):** Uses the [piVCCU](https://github.com/alexreinert/piVCCU) kernel drivers (`pivccu-modules-dkms`, Step 1a below). Required if you use classic `BidCoS-RF` alongside `HmIP-RF` on one module.
+- **Driverless HmIP-only via `bmcond` (no host DKMS — experimental):** Skip Step 1a completely and jump to [Driverless HmIP Mode](#driverless-hmip-mode-via-bmcond-no-host-dkms--experimental) if you only need Homematic IP (`HB-RF-ETH`, `HmIP-RFUSB`, `HB-RF-USB(-2)`, or a local UART like `/dev/ttyAMA0`).
+- **LAN gateways / `HM-CFG-USB-2` only:** Skip Step 1a and see [docs/radio-modules.md](docs/radio-modules.md).
 
 #### 1a. Install `piVCCU` kernel drivers (Debian / Ubuntu / Raspberry Pi OS)
 
@@ -76,6 +79,22 @@ udevadm trigger --subsystem-match=raw-uart --subsystem-match=eq3loop --subsystem
 install -m 0644 "$R/host/limits.d/90-openccu-svc.conf" /etc/security/limits.d/
 systemctl restart "user@$(id -u openccu-svc).service" || true
 ```
+
+---
+
+### Driverless HmIP Mode via `bmcond` (No Host DKMS — Experimental)
+
+If you only use **Homematic IP** (`HmIP-RF` + `VirtualDevices`) and want a zero-DKMS host (for example NAS appliances like Synology/TrueNAS, immutable Linux, managed Docker hosts, or a stock Raspberry Pi kernel without `pivccu-modules-dkms`), the `openccu-lite` image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) to drive the radio directly from userspace inside `openccu-hmipserver`:
+
+- **Supported transports:** `HB-RF-ETH` over UDP (`-E 192.0.2.50 --start-app`), `HmIP-RFUSB` / `HB-RF-USB(-2)` over `libusb` (`-U 1b1f:c020`), or a local UART such as Raspberry Pi `/dev/ttyAMA0` (`-t /dev/ttyAMA0 --start-app`).
+- **Docker Compose:**
+  ```sh
+  BMCOND_ARGS="-E 192.0.2.50 --start-app" \
+    docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+  ```
+- **Podman Quadlets:** Copy [openccu-radio-init-radioless.conf.example](quadlet/drop-ins/openccu-radio-init-radioless.conf.example) and [openccu-hmipserver-bmcond.conf.example](quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example) into `~/.config/containers/systemd/openccu-{radio-init,hmipserver}.container.d/`, set `Environment="BMCOND_ARGS=..."`, and restart `openccu.service`.
+
+`bmcond`'s unauthenticated `:9126` API is locked to `127.0.0.1` by default. See [docs/radio-modules.md](docs/radio-modules.md#experimental-driverless-hmip-via-bmcond-no-host-dkms) for firmware requirements (`DualCoPro_App`), USB passthrough, and caveats.
 
 ---
 
@@ -152,7 +171,7 @@ Using **Home Assistant** or migrating CCU programs? See [docs/home-assistant.md]
 | --- | --- | --- |
 | `ghcr.io/rootless-stack/openccu-lite:3` | Latest `3.x` release + nightly Debian security rebuilds | Default (`AutoUpdate=registry` / Raspberry Pis) |
 | `ghcr.io/rootless-stack/openccu-lite:3.0` | Latest `3.0.x` patch release | Pinning to a minor series |
-| `ghcr.io/rootless-stack/openccu-lite:3.0.2` | Exact upstream `openccu-lite` version | Strict version pinning |
+| `ghcr.io/rootless-stack/openccu-lite:3.0.3` | Exact upstream `openccu-lite` version | Strict version pinning |
 | `ghcr.io/rootless-stack/openccu-loom:0` | Latest `0.x` OpenCCU-Loom (`amd64`/`arm64`/`arm/v7`) | Optional Home Assistant bridge (`AutoUpdate=registry`) |
 | `ghcr.io/rootless-stack/openccu-logic:1` | Latest `1.x` Logic addon (`amd64`/`arm64`/`arm/v7`) | Optional CCU programs & system variables (`AutoUpdate=registry`) |
 
