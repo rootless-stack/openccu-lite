@@ -28,15 +28,15 @@ flowchart TB
 
     Port --> Relay
     Init -. shared radio plan .-> API
-    IP -. bmcond on Pi 5 .-> UART["GPIO UART · /dev/ttyAMA0"]
+    IP -. bmcond .-> UART["GPIO UART"]
     RF -. device .-> Multi["multimacd · no network"]
     IP -. device .-> Multi
     Gateway -. device .-> Multi
 ```
 
 Solid arrows show network traffic. Dotted arrows show shared files or device
-access. The radio plan selects which daemons run. The Pi 5 GPIO setup uses
-bmcond inside `hmipserver` and skips `multimacd`. In LAN gateway mode,
+access. The radio plan selects which daemons run. In driverless GPIO mode,
+bmcond runs inside `hmipserver` and skips `multimacd`. In LAN gateway mode,
 `hmlangw` uses `multimacd` while `rfd`, `hmipserver` and `hs485d` stay off.
 
 `occulited`, `hmipserver`, `rfd` and `hs485d` share private loopback. Podman
@@ -117,7 +117,7 @@ docker compose -f docker-compose.yml -f compose.lan.yml up -d
 For bmcond, include the configured radio override immediately after the base
 file on every command, for example
 `docker compose -f docker-compose.yml -f compose.bmcond.example.yml -f compose.lan.yml up -d`.
-For a GPIO radio the bmcond override must pass through `/dev/ttyAMA0` and
+For example, if the GPIO radio uses `/dev/ttyAMA0`, pass that device through and
 set `BMCOND_ARGS="-t /dev/ttyAMA0 --start-app"`. To roll back, run `down`
 with the same files, then `up -d` without `compose.lan.yml`.
 
