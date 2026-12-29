@@ -20,6 +20,7 @@ x-common: &common
     - no-new-privileges:true
   environment:
     TZ: "${TZ:-Europe/Berlin}"
+    container: docker
 
 services:
   radio-init:
@@ -181,6 +182,7 @@ services:
     environment:
       TZ: "${TZ:-Europe/Berlin}"
       OCCULITED_LISTEN: "${OCCULITED_LISTEN:-127.0.0.1:8183}"
+      container: docker
     volumes:
       - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
       - openccu-run:/run/occulite
