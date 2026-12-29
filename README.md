@@ -84,7 +84,7 @@ systemctl restart "user@$(id -u openccu-svc).service" || true
 
 ### Driverless HmIP Mode via `bmcond` (No Host DKMS — Experimental)
 
-If you only use **Homematic IP** (`HmIP-RF` + `VirtualDevices`) and want a zero-DKMS host (for example NAS appliances like Synology/TrueNAS, immutable Linux, managed Docker hosts, or a stock Raspberry Pi kernel without `pivccu-modules-dkms`), the `openccu-lite` image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) to drive the radio directly from userspace inside `openccu-hmipserver`:
+If you only use **Homematic IP** (`HmIP-RF` + `VirtualDevices`) and want a zero-DKMS host (for example NAS appliances like Synology/TrueNAS, immutable Linux, managed Docker hosts, or a stock Raspberry Pi kernel without `pivccu-modules-dkms`), the `openccu-lite` image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) so `HMIPServer` can open the radio PTY directly without `multimacd` or `eq3_char_loop` ([upstream details](https://github.com/tostmann/bmcond#hmipserver-without-multimacd)). *(While `bmcond` itself can also feed `multimacd` for classic BidCoS-RF, `multimacd` still requires the host `eq3_char_loop` kernel module, so the zero-DKMS mode wired here is HmIP-only.)*
 
 - **Supported transports:** `HB-RF-ETH` over UDP (`-E 192.0.2.50 --start-app`), `HmIP-RFUSB` / `HB-RF-USB(-2)` over `libusb` (`-U 1b1f:c020`), or a local UART such as Raspberry Pi `/dev/ttyAMA0` (`-t /dev/ttyAMA0 --start-app`).
 - **Docker Compose:**
