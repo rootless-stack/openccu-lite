@@ -181,3 +181,23 @@
  	if p.RFD.Run {
  		f.Commands["rfd"] = "/bin/rfd -f /var/etc/rfd.conf -l " + p.LogLevels.RFD
  	}
+--- a/internal/system/radioconn.go
++++ b/internal/system/radioconn.go
+@@ -99,6 +99,8 @@
+ // ConnPlan is the part of a plan the page shows: per process whether it runs, on what and why,
+ // the modules in their roles, and a pinned module that is missing.
+ type ConnPlan struct {
++	MultimacdUDS bool `json:"multimacd_uds,omitempty"`
++
+ 	Multimacd  ConnDaemon `json:"multimacd"`
+ 	RFD        ConnDaemon `json:"rfd"`
+ 	HmIPServer ConnDaemon `json:"hmipserver"`
+@@ -124,6 +126,8 @@
+ 
+ func connPlan(p radio.Plan) ConnPlan {
+ 	c := ConnPlan{
++		MultimacdUDS: p.MultimacdUDS,
++
+ 		Multimacd:  ConnDaemon{Run: p.Multimacd.Run, Node: p.Multimacd.Node, Reason: p.Multimacd.Reason},
+ 		RFD:        ConnDaemon{Run: p.RFD.Run, Node: p.RFD.Node, Reason: p.RFD.Reason},
+ 		HmIPServer: ConnDaemon{Run: p.HmIPServer.Run, Node: p.HmIPServer.Node, Reason: p.HmIPServer.Reason}, HmIPServerJar: p.HmIPServerJar,

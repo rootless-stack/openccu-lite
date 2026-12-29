@@ -13,6 +13,25 @@ ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
 
+# Rebuild the embedded SPA so its asset hashes and service worker match the UDS UI.
+FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS occulited-ui
+
+# hadolint ignore=DL3018
+RUN addgroup -g 1001 build && \
+    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
+    apk add --no-cache ca-certificates patch && \
+    install -d -o build -g build /src /tmp/npm-cache
+
+COPY --chown=build:build vendor/occulited /src
+COPY dockerfiles/openccu-lite/patches/occulited-ui-uds.patch /tmp/occulited-ui-uds.patch
+USER build
+WORKDIR /src
+RUN patch -p1 < /tmp/occulited-ui-uds.patch
+WORKDIR /src/ui
+RUN npm_config_cache=/tmp/npm-cache npm ci --no-audit --no-fund && \
+    npm run build && \
+    rm -rf node_modules
+
 FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS occulited-builder
 
 ARG OCCULITED_VERSION
@@ -23,7 +42,7 @@ RUN addgroup -g 1001 build && \
     apk add --no-cache ca-certificates patch && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
-COPY --chown=build:build vendor/occulited /src
+COPY --from=occulited-ui --chown=build:build /src /src
 
 COPY --chown=build:build dockerfiles/openccu-lite/patches/occulited-uds.patch /tmp/occulited-uds.patch
 USER build

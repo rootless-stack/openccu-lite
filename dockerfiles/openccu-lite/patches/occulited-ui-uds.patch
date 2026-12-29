@@ -1,0 +1,116 @@
+--- a/ui/src/lib/RadioConnections.svelte
++++ b/ui/src/lib/RadioConnections.svelte
+@@ -7,7 +7,7 @@
+     // openccu-lite B-300: the GPIO header's UART that answered nothing is no module and has no card;
+     // the status says it only while a chosen module is missing - the one case a module was expected
+     export interface ConnHeaderSilent { node: string; probe: string; detail?: string; missing: string[] }
+-    export interface ConnView { modules?: ConnModule[]; hb_rf_eth?: ConnBoard; header_silent?: ConnHeaderSilent }
++    export interface ConnView { plan?: {multimacd_uds?: boolean}; modules?: ConnModule[]; hb_rf_eth?: ConnBoard; header_silent?: ConnHeaderSilent }
+ </script>
+ 
+ <script lang="ts">
+@@ -41,6 +41,7 @@
+     interface Daemon { run: boolean; node?: string; reason: string }
+     interface Role { hardware: string; node?: string; serial: string; sgtin?: string }
+     interface Plan {
++        multimacd_uds?: boolean;
+         multimacd: Daemon; rfd: Daemon; hmipserver: Daemon; hmipserver_jar?: string; hmrf?: Role; hmip?: Role;
+         rfd_local: boolean; rfd_usb_adapter: boolean; rfd_lan_gateway: boolean; hmip_advanced: boolean;
+         missing_hmip?: string; missing_bidcos?: string; hmip_pin?: string; interfaces: string[]; notes: string[];
+@@ -415,7 +416,7 @@
+ 
+ {#if st?.available && st.plan}
+     {@const p = st.plan}
+-    <h2 id="connections">{t('Connections')}<Help>{t('Each interface process uses at most one local radio module: a module on the header, on an HB-RF-USB or HB-RF-ETH, or a USB stick. LAN gateways, HmIP-HAPs and DRAPs are not chosen here and can be several. Automatic does what OpenCCU does with the same hardware. A choice is written into rfd.conf and hmip_user.conf, never flashes firmware, and stays when a chosen module is missing.')}</Help></h2>
++    <h2 id="connections">{t('Connections')}{#if !p.multimacd_uds}<Help>{t('Each interface process uses at most one local radio module: a module on the header, on an HB-RF-USB or HB-RF-ETH, or a USB stick. LAN gateways, HmIP-HAPs and DRAPs are not chosen here and can be several. Automatic does what OpenCCU does with the same hardware. A choice is written into rfd.conf and hmip_user.conf, never flashes firmware, and stays when a chosen module is missing.')}</Help>{/if}</h2>
+     {#if err}<div class="ol-warn">{err}</div>{/if}
+     {#if st.hmip_fatal}
+         <!-- D-102: hmipserver's last start failed on a known fatal error; the unit waits for the next run.
+@@ -423,7 +424,7 @@
+              the retry or the guided fresh start (HmIPExchange) -->
+         {#if st.hmip_fatal.code === 'adapter-exchange-rejected'}
+             <HmIPExchange fatal={st.hmip_fatal} {admin} ondone={(kind) => { exchangeDone = kind; void load(); }} />
+-        {:else if st.hmip_fatal.code !== 'no-module' || p.hmip}
++        {:else if st.hmip_fatal.code !== 'no-module' || p.hmip || p.multimacd_uds}
+             <!-- task 147: no-module is said by the missing-module notices below -->
+             <div class="ol-notice error" data-notice="hmip-fatal">{t('HmIP-RF is down: hmipserver stopped on a known error ({code}).', {code: st.hmip_fatal.code})}</div>
+         {/if}
+@@ -457,11 +458,25 @@
+              unasked; the move is the choice below, confirmed -->
+         <div class="ol-notice error" data-notice="missing-hmip" data-pinned>{t('The module that holds the HmIP network ({id}) is missing. hmipserver cannot start without it, so HmIP-RF and the virtual devices are down until it is back; no other module is taken without asking, since the network would have to move. To move HmIP-RF to another module, choose it for HmIP-RF below and confirm the change.', {id: p.missing_hmip})}</div>
+     {:else if p.missing_hmip}<div class="ol-notice error" data-notice="missing-hmip">{t('The module chosen for HmIP-RF ({id}) is missing. hmipserver cannot start without it, so HmIP-RF and the virtual devices are down until it is back.', {id: p.missing_hmip})}</div>
+-    {:else if !p.hmip && p.hmipserver_jar === 'HMIPServer.jar' && st.mode !== 'HM-LGW'}
++    {:else if !p.multimacd_uds && !p.hmip && p.hmipserver_jar === 'HMIPServer.jar' && st.mode !== 'HM-LGW'}
+         <!-- occulited task 147: HMIPServer.jar waits for its module for good; no fallback to HMServer.jar -->
+         <div class="ol-notice error" data-notice="no-hmip-module">{t('No HmIP radio module was found. hmipserver (HMIPServer.jar) cannot start without one, so HmIP-RF and the virtual devices are down. Connect the module, or set HmIP-RF to None below: hmipserver then runs HMServer.jar with the virtual devices only.')}</div>{/if}
+     {#if p.missing_bidcos}<div class="ol-notice error" data-notice="missing-bidcos">{t('The module chosen for BidCos-RF ({id}) is missing. rfd runs without a local radio until it is back.', {id: p.missing_bidcos})}</div>{/if}
+-    {#if st.mode === 'HM-LGW'}
++    {#if p.multimacd_uds}
++        <div class="ol-card" data-transport="multimacd-uds">
++            <p class="conn-now">{t('The containers configure both radio connections through multimacd.')}</p>
++            <dl class="ol-kv conn-mmd-provides">
++                {#each [['BidCos-RF', 'rfd', p.rfd.node], ['HmIP-RF', 'hmipserver', p.hmipserver.node]] as [label, service, node] (label)}
++                    {@const unit = service && units[service]}
++                    <dt>{label}</dt>
++                    <dd>
++                        {#if unit}<span class={`ol-dot ${statusDot(unit)}`} title={unitWord(unit)}></span>{/if}
++                        {service} · <span class="hmm-mono">{node}</span>
++                    </dd>
++                {/each}
++            </dl>
++        </div>
++    {:else if st.mode === 'HM-LGW'}
+         <div class="ol-notice">{t('The system runs in LAN-gateway mode: the connections are not chosen here.')}</div>
+     {:else}
+         <!-- task 150: the two interface processes side by side on the modules' track (three to a row on
+--- a/ui/src/lib/i18n.svelte.ts
++++ b/ui/src/lib/i18n.svelte.ts
+@@ -271,6 +271,7 @@
+     'Active address': {de: 'Aktive Adresse'},
+     Interfaces: {de: 'Schnittstellen'},
+     LEDs: {de: 'LEDs'},
++    'The containers configure both radio connections through multimacd.': {de: 'Die Container konfigurieren beide Funkverbindungen über multimacd.'},
+     'No radio module detected.': {de: 'Kein Funkmodul erkannt.'},
+     // openccu-lite B-272: the cards of the modules no process uses, and the HB-RF-ETH on its way
+     'Not used': {de: 'Nicht verwendet'},
+--- a/ui/src/pages/RadioPage.svelte
++++ b/ui/src/pages/RadioPage.svelte
+@@ -300,7 +300,9 @@
+         <div class="ol-notice warn" data-notice="header-silent" data-node={h.node}>{t('No radio module answered on the GPIO header ({node}: {why}), and the module chosen under Connections ({ids}) is missing. Check that the module is seated, or choose another one.', {node: h.node, why: h.detail || h.probe, ids: h.missing.join(', ')})}</div>
+     {/if}
+     {#if radio.modules.length === 0 && unusedModules.length === 0}
+-        {#if detecting(health?.units)}
++        {#if conn?.plan?.multimacd_uds}
++            <div class="ol-notice">BidCos-RF + HmIP-RF · multimacd (UDS)</div>
++        {:else if detecting(health?.units)}
+             <!-- task 94: the detection writes /var/hm_mode seconds after the web UI is up (22 s on a Pi 4
+                  with an HmIP-RFUSB): until then the box knows no module, and that is not "none" -->
+             <div class="ol-notice" data-notice="detecting"><span class="ol-dot starting"></span>{t('The radio module detection is still running.')}</div>
+--- a/ui/test/e2e/radio-connections.spec.ts
++++ b/ui/test/e2e/radio-connections.spec.ts
+@@ -735,3 +735,25 @@
+     // the fatal marker's generic notice stays away: the notice above says it
+     await expect(page.locator('[data-notice="hmip-fatal"]')).toHaveCount(0);
+ });
++
++test('UDS connections use managed endpoints without local module choices', async ({page, baseURL}) => {
++    await ownConn(page, baseURL);
++    await page.route('**/api/system/v1/radio/connections', async route => {
++        const response = await route.fetch();
++        const state = await response.json();
++        state.modules = [];
++        state.plan.multimacd_uds = true;
++        state.plan.hmipserver_jar = 'HMIPServer.jar';
++        delete state.plan.hmip;
++        delete state.plan.hmrf;
++        state.plan.hmipserver.node = '/tmp/mmd_hmip';
++        state.plan.rfd.node = '/tmp/mmd_bidcos';
++        await route.fulfill({response, json: state});
++    });
++    await page.goto('/radio');
++    const card = page.locator('[data-transport="multimacd-uds"]');
++    await expect(card).toContainText('/tmp/mmd_hmip');
++    await expect(card).toContainText('/tmp/mmd_bidcos');
++    await expect(page.locator('[data-notice="no-hmip-module"]')).toHaveCount(0);
++    await expect(page.getByRole('button', {name: 'Apply changes'})).toHaveCount(0);
++});
