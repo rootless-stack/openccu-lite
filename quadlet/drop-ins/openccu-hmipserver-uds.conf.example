@@ -1,5 +1,5 @@
 # Optional experimental drop-in: connect openccu-hmipserver to multimacd over
-# Unix domain socket (/var/run/mmd/mmd_hmip.sock) without eq3_char_loop.
+# Unix domain socket (/var/mmd/mmd_hmip.sock) without eq3_char_loop.
 # Copy to ~/.config/containers/systemd/openccu-hmipserver.container.d/uds.conf
 
 [Unit]

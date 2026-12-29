@@ -3,7 +3,7 @@
  *
  * Allows openccu-rfd and openccu-hmipserver to run in separate containers from
  * multimacd without the host eq3_char_loop kernel module: multimacd listens on
- * AF_UNIX sockets under /var/run/mmd/, and this helper creates a local
+ * AF_UNIX sockets under /var/mmd/, and this helper creates a local
  * /tmp/radio/mmd_* PTY symlink inside the client container and relays raw frames.
  *
  * Usage: uds-pty-bridge <unix-socket-path> <pty-symlink-path>

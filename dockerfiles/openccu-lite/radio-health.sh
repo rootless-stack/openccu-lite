@@ -8,8 +8,8 @@ if [ -f /tmp/radio/helper.pid ]; then
 fi
 case "$1" in
   multimacd)
-    test -S /var/run/mmd/mmd_bidcos.sock
-    test -S /var/run/mmd/mmd_hmip.sock
+    test -S /var/mmd/mmd_bidcos.sock
+    test -S /var/mmd/mmd_hmip.sock
     test "$(cat /var/status/multimacd.status)" = "$pid" ;;
   rfd) test "$(cat /var/status/rfd.status)" = "$pid" ;;
   hmipserver) test -e /var/status/HMServerStarted ;;

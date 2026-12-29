@@ -224,11 +224,11 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
     install -d -m 0700 /tmp/radio
     echo "$mmd" >/tmp/radio/daemon.pid
     for i in $(seq 1 10); do
-        if [ -S /var/run/mmd/mmd_bidcos.sock ] && [ -S /var/run/mmd/mmd_hmip.sock ]; then break; fi
+        if [ -S /var/mmd/mmd_bidcos.sock ] && [ -S /var/mmd/mmd_hmip.sock ]; then break; fi
         sleep 1
     done
-    test -S /var/run/mmd/mmd_bidcos.sock
-    test -S /var/run/mmd/mmd_hmip.sock
+    test -S /var/mmd/mmd_bidcos.sock
+    test -S /var/mmd/mmd_hmip.sock
     if ./radio-health.sh multimacd; then exit 1; fi
     echo 999999 >/var/status/multimacd.status
     if ./radio-health.sh multimacd; then exit 1; fi

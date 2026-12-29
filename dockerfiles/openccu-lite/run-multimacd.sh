@@ -1,7 +1,7 @@
 #!/bin/sh
 # run-multimacd.sh — UART multiplexer (creates /dev/mmd_bidcos and /dev/mmd_hmip
 # via /dev/eq3loop when BidCoS-RF and HmIP-RF share a radio module, or listens
-# on Unix domain sockets under /var/run/mmd/ when MULTIMACD_UDS=1 / BMCOND_ARGS
+# on Unix domain sockets under /var/mmd/ when MULTIMACD_UDS=1 / BMCOND_ARGS
 # is set for eq3_char_loop-free operation).
 set -eu
 
@@ -36,12 +36,12 @@ LOGLEVEL="${MULTIMACD_LOGLEVEL:-2}"
 ulimit -n 1000 2>/dev/null || true
 
 if [ -n "${MULTIMACD_UDS}" ]; then
-  mkdir -p /var/run/mmd /var/status
-  grep -qx 'Loop Master Device = unix:/var/run/mmd' /var/etc/multimacd.conf || {
+  mkdir -p /var/mmd /var/status
+  grep -qx 'Loop Master Device = unix:/var/mmd' /var/etc/multimacd.conf || {
     echo "Expected a UDS radio plan. Check the radio-init drop-in." >&2
     exit 1
   }
-  rm -f /var/status/multimacd.status /var/run/mmd/mmd_bidcos.sock /var/run/mmd/mmd_hmip.sock
+  rm -f /var/status/multimacd.status /var/mmd/mmd_bidcos.sock /var/mmd/mmd_hmip.sock
   COPRO_DEV=/dev/raw-uart
   if [ -n "$BMCOND_ARGS" ]; then
     start_bmcond

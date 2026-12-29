@@ -55,7 +55,7 @@ start_bmcond() {
 }
 
 start_bridge() {
-  start_radio_helper "$RADIO_RUN_DIR/$1" /usr/bin/uds-pty-bridge "/var/run/mmd/$1.sock" "$RADIO_RUN_DIR/$1"
+  start_radio_helper "$RADIO_RUN_DIR/$1" /usr/bin/uds-pty-bridge "/var/mmd/$1.sock" "$RADIO_RUN_DIR/$1"
 }
 
 run_radio() {

@@ -167,7 +167,7 @@
  	if p.Multimacd.Run {
  		f.MultimacdConf = MultimacdConf(in.TemplateMultimacdConf, p.Multimacd.Node)
 +		if p.MultimacdUDS {
-+			f.MultimacdConf = strings.Replace(f.MultimacdConf, "/dev/eq3loop", "unix:/var/run/mmd", 1)
++			f.MultimacdConf = strings.Replace(f.MultimacdConf, "/dev/eq3loop", "unix:/var/mmd", 1)
 +		}
  		f.Commands["multimacd"] = "/bin/multimacd -f /var/etc/multimacd.conf -l " + p.LogLevels.Multimacd
  	}

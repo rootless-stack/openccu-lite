@@ -120,7 +120,7 @@ On hosts where installing `pivccu-modules-dkms` is not possible (for example Syn
 ## Experimental multimacd UDS
 
 For one dual-protocol radio, the patched image can serve BidCoS-RF and HmIP-RF
-over two Unix sockets under the shared `/var/run/mmd`. Each client opens a
+over two Unix sockets under the shared `/var/mmd`. Each client opens a
 private raw PTY. This mode explicitly enables both protocols and supersedes
 automatic radio selection. It does not support HM-LGW mode or HmIP-only firmware.
 

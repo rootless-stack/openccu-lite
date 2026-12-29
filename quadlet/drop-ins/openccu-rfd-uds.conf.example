@@ -1,5 +1,5 @@
 # Optional experimental drop-in: connect openccu-rfd to multimacd over Unix
-# domain socket (/var/run/mmd/mmd_bidcos.sock) without eq3_char_loop.
+# domain socket (/var/mmd/mmd_bidcos.sock) without eq3_char_loop.
 # Copy to ~/.config/containers/systemd/openccu-rfd.container.d/uds.conf
 
 [Unit]

@@ -6,7 +6,7 @@ use IO::Socket::UNIX;
 
 alarm 10;
 sub connect_bidcos {
-    my $socket = IO::Socket::UNIX->new(Peer => "/var/run/mmd/mmd_bidcos.sock", Type => SOCK_STREAM)
+    my $socket = IO::Socket::UNIX->new(Peer => "/var/mmd/mmd_bidcos.sock", Type => SOCK_STREAM)
         or die "connect: $!";
     return $socket;
 }
