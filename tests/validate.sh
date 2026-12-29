@@ -191,6 +191,7 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
 # 5. Exercise the rendered dual-protocol plan and real daemon startup.
 # shellcheck disable=SC2016
 run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-privileges \
+    --memory=512m \
     --tmpfs /usr/local:rw,noexec,nosuid,nodev,mode=1777,size=32m \
     --tmpfs /run/occulite:rw,noexec,nosuid,nodev,mode=1777,size=16m \
     --tmpfs /var:rw,noexec,nosuid,nodev,mode=1777,size=32m \
@@ -244,6 +245,7 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
             sleep 1
         done
         cat /tmp/mmd.log >&2
+        [ ! -f /tmp/java.log ] || cat /tmp/java.log >&2
         exit 1
     }
     # Separate the daemon connection from the preceding protocol test.
