@@ -48,6 +48,7 @@ jobs:
     uses: ./.github/workflows/check.yml
 
   plan:
+    needs: [check]
     runs-on: ubuntu-26.04
     outputs:
       lite: ${{ steps.detect.outputs.lite }}
@@ -148,7 +149,7 @@ jobs:
           emit_tags logic_tags dockerfiles/openccu-logic/Dockerfile LOGIC_VERSION true
 
   build:
-    needs: [check, plan]
+    needs: [plan]
     if: ${{ needs.plan.outputs.lite == 'true' }}
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
@@ -188,7 +189,7 @@ jobs:
       id-token: write
 
   build-loom:
-    needs: [check, plan]
+    needs: [plan]
     if: ${{ needs.plan.outputs.loom == 'true' }}
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
@@ -227,7 +228,7 @@ jobs:
       id-token: write
 
   build-logic:
-    needs: [check, plan]
+    needs: [plan]
     if: ${{ needs.plan.outputs.logic == 'true' }}
     uses: rootless-stack/.github/.github/workflows/build-image.yml@main
     with:
