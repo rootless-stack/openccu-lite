@@ -20,13 +20,15 @@ ARG OCCULITED_VERSION
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache ca-certificates && \
+    apk add --no-cache ca-certificates patch && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
 COPY --chown=build:build vendor/occulited /src
 
+COPY --chown=build:build dockerfiles/openccu-lite/patches/occulited-uds.patch /tmp/occulited-uds.patch
 USER build
 WORKDIR /src
+RUN patch -p1 < /tmp/occulited-uds.patch
 RUN CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go \
     go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
@@ -60,7 +62,7 @@ RUN apt-get update && \
 
 COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
 COPY --chown=build:build dockerfiles/openccu-lite/uds-pty-bridge.c /src/uds-pty-bridge.c
-COPY --chown=build:build dockerfiles/openccu-lite/patches /src/patches
+COPY --chown=build:build dockerfiles/openccu-lite/patches/multimacd-uds.patch /src/patches/multimacd-uds.patch
 COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
 COPY --chown=build:build vendor/pivccu /src/pivccu
 COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
@@ -233,6 +235,7 @@ COPY --from=native-builder /out/overlay/bin/ /bin/
 
 COPY dockerfiles/openccu-lite/HMServer.conf /etc/HMServer.conf
 COPY dockerfiles/openccu-lite/reboot-shim.sh /sbin/reboot
+COPY dockerfiles/openccu-lite/radio-*.sh /usr/libexec/openccu-lite/
 COPY dockerfiles/openccu-lite/run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
 COPY dockerfiles/openccu-lite/run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
 COPY dockerfiles/openccu-lite/run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh

@@ -52,6 +52,7 @@ run_check "$ref" sh -eu -c '
         /usr/bin/occulited \
         /usr/bin/flash-hmcfgusb \
         /usr/bin/busmatic-concentrator \
+        /usr/bin/uds-pty-bridge \
         /sbin/reboot \
         /bin/detect_radio_module \
         /bin/multimacd \
@@ -121,6 +122,7 @@ run_check "$ref" sh -eu -c '
         /bin/SetInterfaceClock \
         /usr/bin/flash-hmcfgusb \
         /usr/bin/busmatic-concentrator \
+        /usr/bin/uds-pty-bridge \
         /usr/lib/openccu-lite/libbindlo.so \
         /usr/lib/openccu-lite/libNRJavaSerial.so \
         /usr/lib/openccu-lite/tclrega.so \
@@ -180,3 +182,89 @@ run_check \
         -d "{\"method\":\"Event.poll\",\"params\":{\"_session_id_\":\"invalid\"}}" \
         http://127.0.0.1:8183/api/homematic.cgi | grep -q "JSONRPCError"
 '
+
+# 4. Exercise the bridge without physical radio hardware.
+run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    "$ref" perl <"$(dirname "$0")/uds-bridge.pl"
+
+# 5. Exercise the rendered dual-protocol plan and real daemon startup.
+# shellcheck disable=SC2016
+run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-privileges \
+    --tmpfs /usr/local:rw,noexec,nosuid,nodev,mode=1777,size=32m \
+    --tmpfs /run/occulite:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    --tmpfs /var:rw,noexec,nosuid,nodev,mode=1777,size=32m \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    --tmpfs /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m \
+    --hostname localhost --env MULTIMACD_UDS=1 "$ref" sh -eu -c '
+    cd /usr/libexec/openccu-lite
+    mkdir -p /usr/local/etc/config
+    cp /etc/config_templates/rfd.conf /etc/config/rfd.conf
+    printf "\n[Interface 1]\nType = HMLGW2\nName = test-gateway\n" >>/etc/config/rfd.conf
+    for disabled in 0 no false; do
+        MULTIMACD_UDS="$disabled" ./run-multimacd.sh
+        MULTIMACD_UDS="$disabled" ./run-rfd.sh
+    done
+    ./run-radio-init.sh
+    ./run-radio-init.sh
+    for name in BidCos-RF HmIP-RF VirtualDevices; do
+        test "$(grep -c "<name>$name</name>" /etc/config/InterfacesList.xml)" = 1
+    done
+    grep -qx "Adapter.1.Port=/tmp/mmd_hmip" /var/etc/crRFD.conf
+    grep -qx "Legacy.BindAddress=127.0.0.1" /var/etc/crRFD.conf
+    if BMCOND_ARGS=conflict ./run-hmipserver.sh; then exit 1; fi
+    if MULTIMACD_UDS=invalid ./run-rfd.sh; then exit 1; fi
+    echo 1 >/var/status/multimacd.status
+    if ./run-multimacd.sh; then exit 1; fi
+    test ! -e /var/status/multimacd.status
+
+    # Without a radio, upstream still creates sockets. This is not readiness.
+    /bin/multimacd -f /var/etc/multimacd.conf -l 2 -c >/tmp/mmd.log 2>&1 &
+    mmd=$!
+    echo "$mmd" >/tmp/radio-daemon.pid
+    for i in $(seq 1 10); do
+        if [ -S /var/run/mmd/mmd_bidcos.sock ] && [ -S /var/run/mmd/mmd_hmip.sock ]; then break; fi
+        sleep 1
+    done
+    test -S /var/run/mmd/mmd_bidcos.sock
+    test -S /var/run/mmd/mmd_hmip.sock
+    if ./radio-health.sh multimacd; then exit 1; fi
+    echo 999999 >/var/status/multimacd.status
+    if ./radio-health.sh multimacd; then exit 1; fi
+    echo "$mmd" >/var/status/multimacd.status
+    ./radio-health.sh multimacd
+
+    perl
+    # Test the launchers sequentially since this container has a single /tmp.
+    wait_client() {
+        for i in $(seq 1 30); do
+            if [ "$(grep -ac "Unix slave $1 connected" /tmp/mmd.log)" -gt "$before" ]; then return; fi
+            kill -0 "$wrapper" || break
+            sleep 1
+        done
+        cat /tmp/mmd.log >&2
+        exit 1
+    }
+    # Separate the daemon connection from the preceding protocol test.
+    before=$(grep -ac "Unix slave mmd_bidcos connected" /tmp/mmd.log)
+    ./run-rfd.sh &
+    wrapper=$!
+    wait_client mmd_bidcos
+    grep -qx "Name = test-gateway" /var/etc/rfd.conf
+    grep -qx "ComPortFile = /tmp/mmd_bidcos" /var/etc/rfd.conf
+    grep -qx "ComPortFile = /dev/mmd_bidcos" /etc/config/rfd.conf
+    test -f /etc/config/keys
+    test -f /etc/config/ids
+    kill "$wrapper"
+    wait "$wrapper"
+    test ! -L /tmp/mmd_bidcos
+    before=0
+    ./run-hmipserver.sh >/tmp/java.log 2>&1 &
+    wrapper=$!
+    wait_client mmd_hmip
+    kill "$(cat /tmp/radio-helper.pid)"
+    if wait "$wrapper"; then exit 1; fi
+    test ! -L /tmp/mmd_hmip
+    kill "$mmd"
+    wait "$mmd" || true
+' <"$(dirname "$0")/uds-multimacd.pl"

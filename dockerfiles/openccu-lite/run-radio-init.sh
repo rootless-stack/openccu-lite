@@ -6,6 +6,9 @@
 #    render /var/etc/*.conf + InterfacesList.xml, and write <daemon>.{env,enabled}.
 set -eu
 
+# shellcheck source=/dev/null
+. /usr/libexec/openccu-lite/radio-helper.sh
+
 mkdir -p \
   /usr/local/etc/config \
   /usr/local/etc/occulite \

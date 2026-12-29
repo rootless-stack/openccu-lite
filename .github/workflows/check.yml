@@ -48,6 +48,20 @@ jobs:
           podman run --rm -v "$PWD/quadlet:/units:ro" \
             -e QUADLET_UNIT_DIRS=/units:/units/optional \
             "$PODMAN" /usr/libexec/podman/quadlet -dryrun -user >/dev/null
+      - name: Validate dual-protocol UDS Quadlet overrides
+        run: |
+          units=$(mktemp -d)
+          for service in radio-init multimacd rfd hmipserver; do
+            cp "quadlet/openccu-$service.container" "$units/"
+            install -Dm644 "quadlet/drop-ins/openccu-$service-uds.conf.example" \
+              "$units/openccu-$service.container.d/uds.conf"
+          done
+          podman run --rm -v "$units:/units:ro" -e QUADLET_UNIT_DIRS=/units \
+            "$PODMAN" /usr/libexec/podman/quadlet -dryrun -user >"$RUNNER_TEMP/uds-units"
+          test "$(grep -c '^ExecStart=.*radio-health.sh' "$RUNNER_TEMP/uds-units")" = 3
+          if grep -E '^ExecStart=.*--device[= ]/dev/(mmd_|raw-uart|eq3loop)' "$RUNNER_TEMP/uds-units"; then
+            exit 1
+          fi
       - name: Validate docker-compose.yml
         run: |
           docker compose -f docker-compose.yml config --quiet

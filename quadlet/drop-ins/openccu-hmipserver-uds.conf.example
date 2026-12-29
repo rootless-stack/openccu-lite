@@ -3,8 +3,10 @@
 # Copy to ~/.config/containers/systemd/openccu-hmipserver.container.d/uds.conf
 
 [Unit]
-ConditionPathExists=
+Requires=openccu-radio-init.service openccu-multimacd.service
 
 [Container]
 AddDevice=
 Environment=MULTIMACD_UDS=1
+HealthCmd=["/usr/libexec/openccu-lite/radio-health.sh", "hmipserver"]
+HealthStartupCmd=["/usr/libexec/openccu-lite/radio-health.sh", "hmipserver"]

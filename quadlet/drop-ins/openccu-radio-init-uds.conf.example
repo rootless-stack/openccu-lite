@@ -1,0 +1,5 @@
+# Install as openccu-radio-init.container.d/uds.conf with all three UDS units.
+# The UART belongs to multimacd. Generate both interfaces before clients start.
+[Container]
+AddDevice=
+Environment=MULTIMACD_UDS=1

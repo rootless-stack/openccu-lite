@@ -107,7 +107,7 @@ To run this host as a BidCoS LAN gateway for another CCU, create the empty marke
 
 On hosts where installing `pivccu-modules-dkms` is not possible (for example Synology/TrueNAS, immutable Linux, or managed Docker hosts), the image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) as an **experimental** userspace transport for **HmIP-only** setups (`HB-RF-ETH` over UDP or `HmIP-RFUSB` / `HB-RF-USB(-2)` over `libusb`).
 
-- **Limitations:** Zero-DKMS mode here is HmIP-only because `HMIPServer` opens `bmcond`'s PTY directly without `multimacd` ([bmcond: HMIPServer without multimacd](https://github.com/tostmann/bmcond#hmipserver-without-multimacd)); `bmcond` itself can also bridge BidCoS-RF in front of `multimacd`, but `multimacd` still requires the host `eq3_char_loop` kernel module. No Raspberry Pi GPIO reset pin on plain UART (`-t`), and not yet long-term soak-tested with `HMIPServer.jar`. With `--start-app` (bmcond `>= 2026.12.1`), `HM-MOD-RPI-PCB` on `HB-RF-ETH` is supported when flashed with `DualCoPro_App` firmware (the original `Co_CPU_App` firmware does not expose the PTY and will time out after 30 s).
+- **Limitations:** Zero-DKMS mode here is HmIP-only because `HMIPServer` opens `bmcond`'s PTY directly without `multimacd` ([bmcond: HMIPServer without multimacd](https://github.com/tostmann/bmcond#hmipserver-without-multimacd)); `bmcond` itself can also bridge BidCoS-RF in front of `multimacd`, as described in [experimental multimacd UDS](#experimental-multimacd-uds). No Raspberry Pi GPIO reset pin on plain UART (`-t`), and not yet long-term soak-tested with `HMIPServer.jar`. With `--start-app` (bmcond `>= 2026.12.1`), `HM-MOD-RPI-PCB` on `HB-RF-ETH` is supported when flashed with `DualCoPro_App` firmware (the original `Co_CPU_App` firmware does not expose the PTY and will time out after 30 s).
 - **USB adapters (`libusb`):** `HmIP-RFUSB` uses `-U 1b1f:c020`, `HB-RF-USB` uses `-U 0403:6f70 --start-app`, and `HB-RF-USB-2` uses `-U 10c4:8c07 --start-app` (all covered by `host/udev/60-openccu-lite-radio.rules`). Use `Volume=/dev/bus/usb:/dev/bus/usb` in Podman Quadlets (and bind-mount `/dev/bus/usb` with `device_cgroup_rules: ["c 189:* rw"]` in Docker Compose) rather than `AddDevice=` / `devices:`, so USB re-enumeration after a port reset or replug recovers automatically.
 - **Security:** `run-hmipserver.sh` forces `BMCOND_API_BIND=127.0.0.1` so `bmcond`'s unauthenticated `:9126` admin/flash API never binds to `0.0.0.0`.
 - **Quadlet drop-ins:** copy [quadlet/drop-ins/openccu-radio-init-radioless.conf.example](../quadlet/drop-ins/openccu-radio-init-radioless.conf.example) and [quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example](../quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example) into `~/.config/containers/systemd/openccu-{radio-init,hmipserver}.container.d/`, set `BMCOND_ARGS`, and restart `openccu.service`.
@@ -115,3 +115,29 @@ On hosts where installing `pivccu-modules-dkms` is not possible (for example Syn
   ```sh
   BMCOND_ARGS="-E 192.0.2.50 --start-app" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
   ```
+
+
+## Experimental multimacd UDS
+
+For one dual-protocol radio, the patched image can serve BidCoS-RF and HmIP-RF
+over two Unix sockets under the shared `/var/run/mmd`. Each client opens a
+private raw PTY. This mode explicitly enables both protocols and supersedes
+automatic radio selection. It does not support HM-LGW mode or HmIP-only firmware.
+
+Install the four matching examples from [quadlet/drop-ins](../quadlet/drop-ins/)
+under `~/.config/containers/systemd/openccu-<service>.container.d/uds.conf`
+for `radio-init`, `multimacd`, `rfd` and `hmipserver`. Remove any direct
+bmcond drop-in from hmipserver. Use the same UDS-capable image for all units.
+
+Configure the physical radio only on multimacd. The example uses GPIO.
+For HB-RF-ETH replace the GPIO device mapping with host networking and
+set `BMCOND_ARGS` to the Ethernet transport. Omit `--start-app` because
+multimacd initializes the coprocessor. For a kernel-provided UART, omit
+`BMCOND_ARGS` and map only `/dev/raw-uart`. Neither option needs `/dev/eq3loop`.
+
+Reload the user manager and restart the stack after installing the drop-ins.
+Radio initialization renders both interfaces and preserves configured LAN
+gateways. Check `journalctl --user -u openccu-multimacd.service` if startup
+stalls. Readiness requires the current daemon's initialization marker and both
+sockets. To revert, remove all four UDS drop-ins and restore the original
+hardware mappings before reloading and restarting.

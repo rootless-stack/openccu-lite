@@ -1,0 +1,72 @@
+#!/bin/sh
+# Sourced by the radio launchers. Each container owns at most one helper.
+case "${MULTIMACD_UDS:-}" in
+  1|yes|true) MULTIMACD_UDS=1 ;;
+  ''|0|no|false) MULTIMACD_UDS="" ;;
+  *) echo "Invalid MULTIMACD_UDS (expected 1 or 0)" >&2; exit 2 ;;
+esac
+export MULTIMACD_UDS
+HELPER_PID=""
+DAEMON_PID=""
+
+# shellcheck disable=SC2329
+stop_radio() {
+  trap '' TERM INT
+  for child in "$DAEMON_PID" "$HELPER_PID"; do
+    [ -z "$child" ] || kill "$child" 2>/dev/null || true
+  done
+  for child in "$DAEMON_PID" "$HELPER_PID"; do
+    [ -z "$child" ] || wait "$child" 2>/dev/null || true
+  done
+}
+
+start_radio_helper() {
+  radio_pty=$1
+  shift
+  rm -f "$radio_pty"
+  "$@" &
+  HELPER_PID=$!
+  trap stop_radio EXIT
+  trap 'exit 0' TERM INT
+  echo "$HELPER_PID" >/tmp/radio-helper.pid
+  i=0
+  while [ "$i" -lt 30 ]; do
+    if ! kill -0 "$HELPER_PID" 2>/dev/null; then
+      echo "Radio helper exited before creating $radio_pty" >&2
+      exit 1
+    fi
+    [ ! -c "$radio_pty" ] || return 0
+    i=$((i + 1))
+    sleep 1
+  done
+  echo "Timed out waiting for $radio_pty" >&2
+  exit 1
+}
+
+start_bmcond() {
+  export BMCOND_API_BIND="${BMCOND_API_BIND:-127.0.0.1}"
+  # BMCOND_ARGS is a whitespace-separated list of options.
+  set -f
+  # shellcheck disable=SC2086
+  start_radio_helper /tmp/bmcond-uart /usr/bin/busmatic-concentrator ${BMCOND_ARGS} --raw-uart=/tmp/bmcond-uart
+  set +f
+}
+
+start_bridge() {
+  start_radio_helper "/tmp/$1" /usr/bin/uds-pty-bridge "/var/run/mmd/$1.sock" "/tmp/$1"
+}
+
+run_radio() {
+  if [ -z "$HELPER_PID" ]; then
+    exec "$@"
+  fi
+  "$@" &
+  DAEMON_PID=$!
+  echo "$DAEMON_PID" >/tmp/radio-daemon.pid
+  while kill -0 "$DAEMON_PID" 2>/dev/null && kill -0 "$HELPER_PID" 2>/dev/null; do
+    sleep 1 &
+    wait $! || true
+  done
+  echo "Radio daemon or helper exited unexpectedly" >&2
+  exit 1
+}

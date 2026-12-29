@@ -6,9 +6,14 @@
 set -eu
 
 BMCOND_ARGS="${BMCOND_ARGS:-}"
-MULTIMACD_UDS="${MULTIMACD_UDS:-}"
-if [ -n "${BMCOND_ARGS}" ]; then
+if [ -n "$BMCOND_ARGS" ] && [ -z "${MULTIMACD_UDS:-}" ]; then
   MULTIMACD_UDS=1
+fi
+# shellcheck source=/dev/null
+. /usr/libexec/openccu-lite/radio-helper.sh
+if [ -n "$BMCOND_ARGS" ] && [ -z "$MULTIMACD_UDS" ]; then
+  echo "bmcond on multimacd requires MULTIMACD_UDS=1" >&2
+  exit 2
 fi
 
 if [ -z "${MULTIMACD_UDS}" ] && [ ! -e /run/occulite/radio/multimacd.enabled ]; then
@@ -31,70 +36,22 @@ LOGLEVEL="${MULTIMACD_LOGLEVEL:-2}"
 ulimit -n 1000 2>/dev/null || true
 
 if [ -n "${MULTIMACD_UDS}" ]; then
-  UDS_DIR="/var/run/mmd"
-  mkdir -p "${UDS_DIR}" /var/etc /var/status
-  rm -f "${UDS_DIR}/mmd_bidcos.sock" "${UDS_DIR}/mmd_hmip.sock"
-
-  COPRO_DEV="/dev/raw-uart"
-  BMCOND_PID=""
-  if [ -n "${BMCOND_ARGS}" ]; then
-    COPRO_DEV="/tmp/bmcond-uart"
-    rm -f "${COPRO_DEV}"
-    export BMCOND_API_BIND="${BMCOND_API_BIND:-127.0.0.1}"
-    # shellcheck disable=SC2086
-    /usr/bin/busmatic-concentrator ${BMCOND_ARGS} --raw-uart="${COPRO_DEV}" &
-    BMCOND_PID=$!
-    # shellcheck disable=SC2329
-    cleanup_bmcond() {
-      kill "${BMCOND_PID}" 2>/dev/null || true
-      wait "${BMCOND_PID}" 2>/dev/null || true
-    }
-    trap cleanup_bmcond EXIT TERM INT
-
-    i=0
-    while [ "$i" -lt 30 ]; do
-      [ -c "${COPRO_DEV}" ] && break
-      if ! kill -0 "${BMCOND_PID}" 2>/dev/null; then
-        echo "ERROR: bmcond exited before creating ${COPRO_DEV}" >&2
-        exit 1
-      fi
-      i=$((i + 1))
-      sleep 1
-    done
-    if [ ! -c "${COPRO_DEV}" ]; then
-      echo "ERROR: timed out waiting for ${COPRO_DEV}" >&2
-      exit 1
-    fi
-  fi
-
-  cat >/var/etc/multimacd.conf <<EOF
-Coprocessor Device Path = ${COPRO_DEV}
-Log Level = ${LOGLEVEL}
-Log Identifier = multimac
-Log Destination = Console
-HmIP Cmdline Pattern = */crRFD*
-Bidcos Cmdline Pattern = *rfd -c*
-Transparent Cmdline Pattern = *update*
-Bidcos Exe Pattern = */bin/rfd
-Default Subsystem = HmIP
-Loop Master Device = unix:${UDS_DIR}
-Loop Slave Device Bidcos = mmd_bidcos
-Loop Slave Device HmIP = mmd_hmip
-EOF
-
-  if [ -n "${BMCOND_PID}" ]; then
-    /bin/multimacd -f /var/etc/multimacd.conf -l "${LOGLEVEL}" -c &
-    MMD_PID=$!
-    while kill -0 "${MMD_PID}" 2>/dev/null && kill -0 "${BMCOND_PID}" 2>/dev/null; do
-      sleep 2 &
-      wait $! || true
-    done
-    kill "${MMD_PID}" "${BMCOND_PID}" 2>/dev/null || true
-    wait "${MMD_PID}" 2>/dev/null || true
+  mkdir -p /var/run/mmd /var/status
+  grep -qx 'Loop Master Device = unix:/var/run/mmd' /var/etc/multimacd.conf || {
+    echo "Expected a UDS radio plan. Check the radio-init drop-in." >&2
     exit 1
+  }
+  rm -f /var/status/multimacd.status /var/run/mmd/mmd_bidcos.sock /var/run/mmd/mmd_hmip.sock
+  COPRO_DEV=/dev/raw-uart
+  if [ -n "$BMCOND_ARGS" ]; then
+    start_bmcond
+    COPRO_DEV=/tmp/bmcond-uart
+  else
+    [ -c "$COPRO_DEV" ] || { echo "Missing $COPRO_DEV" >&2; exit 1; }
+    echo "$$" >/tmp/radio-daemon.pid
   fi
-
-  exec /bin/multimacd -f /var/etc/multimacd.conf -l "${LOGLEVEL}" -c
+  sed -i "s|^Coprocessor Device Path = .*|Coprocessor Device Path = $COPRO_DEV|" /var/etc/multimacd.conf
+  run_radio /bin/multimacd -f /var/etc/multimacd.conf -l "$LOGLEVEL" -c
 fi
 
 if [ ! -c /dev/eq3loop ]; then

@@ -1,0 +1,173 @@
+--- a/internal/radio/run.go
++++ b/internal/radio/run.go
+@@ -71,8 +71,29 @@
+ 	in := Load(ctx, root, d.Run, det)
+ 	in.Diagrams = d.Diagrams
+ 	// B-175: a switched system that had no HmIP radio runs its virtual devices alone, as before
+-	in, _ = RadiolessSwitch(d, in, logf)
+-	return write(ctx, root, d, det, in, MakePlan(in), logf)
++	uds := os.Getenv("MULTIMACD_UDS") == "1"
++	if !uds {
++		in, _ = RadiolessSwitch(d, in, logf)
++	}
++	p := MakePlan(in)
++	// The external multiplexer owns the UART. Do not invent a detected
++	// module, serial number or address for a pair of local PTYs.
++	if uds {
++		p.MultimacdUDS = true
++		if p.Mode == "HM-LGW" {
++			return r, errors.New("multimacd UDS requires normal radio mode")
++		}
++		p.Multimacd = Daemon{Run: true, Node: "/dev/raw-uart", Reason: "external UART via multimacd UDS"}
++		p.RFD = Daemon{Run: true, Node: "/tmp/mmd_bidcos", Reason: "BidCos-RF via multimacd UDS"}
++		p.HmIPServer = Daemon{Run: true, Node: "/tmp/mmd_hmip", Reason: "HmIP via multimacd UDS"}
++		p.RFDConf, p.RFDLocal, p.RFDUSBAdapter = editRFDConf(in.RFDConf, in.RFDConfExists, in.TemplateRFDConf, nil, true)
++		p.RFDLANGateway = gatewayRe.MatchString(p.RFDConf)
++		p.HmIPServerJar, p.HmIPServerHmIP, p.HmIPServerAdvanced = JarHMIPServer, true, true
++		p.HmIPServerBind = "127.0.0.1"
++		p.MissingHmIP, p.MissingBidCos = "", ""
++		p.Interfaces = removeInterface(TemplateInterfaces(in.TemplateInterfacesList), BidCosWired.Name)
++	}
++	return write(ctx, root, d, det, in, p, logf)
+ }
+ 
+ // write renders a plan and writes the box: Run's step after the detection, and the hotplug's after
+@@ -190,7 +211,7 @@
+ 	if p.HBRFLED != nil {
+ 		w.hbrfLED(ctx, p.HBRFLED, logf)
+ 	}
+-	if p.Multimacd.Run && !isNode(d, "/dev/eq3loop") {
++	if p.Multimacd.Run && !p.MultimacdUDS && !isNode(d, "/dev/eq3loop") {
+ 		logf("run: loading eq3_char_loop for %s", "/dev/eq3loop")
+ 		_, _ = d.run()(ctx, d.tool("/sbin/modprobe"), "eq3_char_loop")
+ 		waitFor(d, 10*time.Second, func() bool { return isNode(d, "/dev/eq3loop") })
+--- a/internal/radio/plan.go
++++ b/internal/radio/plan.go
+@@ -35,6 +35,7 @@
+ // Plan is what runs with which connection - a pure function of Inputs (auto: what upstream's
+ // chain would decide, the deviations below excepted).
+ type Plan struct {
++	MultimacdUDS bool `json:"multimacd_uds,omitempty"`
+ 	Mode string `json:"mode"`
+ 	// Choices are the user's pins (D-98); both empty is auto, upstream's pick.
+ 	Choices Choices `json:"choices"`
+@@ -115,7 +116,7 @@
+ // NoHmIPModule: hmipserver is to run HMIPServer.jar (HmIP auto or a pinned module) and there is no
+ // module for it (task 147) - it cannot start then.
+ func (p Plan) NoHmIPModule() bool {
+-	return p.Mode != "HM-LGW" && p.HmIPServer.Run && !p.HmIPOff() && p.HmIP == nil
++	return p.Mode != "HM-LGW" && p.HmIPServer.Run && !p.HmIPOff() && p.HmIP == nil && !p.MultimacdUDS
+ }
+ 
+ // LogLevels are the daemons' log levels from /etc/config/syslog: rfd's and hs485d's numbers,
+--- a/internal/radio/prep.go
++++ b/internal/radio/prep.go
+@@ -56,7 +56,7 @@
+ 		nodeGroup(d, "eq3loop", "/dev/eq3loop")
+ 	case "rfd":
+ 		Own(d.path(cfg+"/rfd.conf"), "root", "rfd", 0o640)
+-		varConf(d, "rfd", logf)
++		varConf(d, "rfd", p, logf)
+ 		_ = os.MkdirAll(d.path(cfg+"/rfd"), 0o755)
+ 		OwnTree(d.path(cfg+"/rfd"), "rfd", "rfd")
+ 		// the security keys: rfd writes the file in place on a key change and creates it if it
+@@ -77,8 +77,12 @@
+ 			return err
+ 		}
+ 		if p.RFDLocal {
+-			if !isNode(d, "/dev/mmd_bidcos") {
+-				return fmt.Errorf("/dev/mmd_bidcos is missing (multimacd not up?)")
++			node := "/dev/mmd_bidcos"
++			if p.MultimacdUDS {
++				node = p.RFD.Node
++			}
++			if !isNode(d, node) {
++				return fmt.Errorf("%s is missing (multimacd not up?)", node)
+ 			}
+ 			nodeGroup(d, "mmd-bidcos", "/dev/mmd_bidcos")
+ 		}
+@@ -171,7 +175,7 @@
+ 		nodeGroup(d, "raw-uart", rawUARTNodes(d)...)
+ 	case "hs485d":
+ 		Own(d.path(cfg+"/hs485d.conf"), "root", "hs485d", 0o640)
+-		varConf(d, "hs485d", logf)
++		varConf(d, "hs485d", p, logf)
+ 		// B-165: the file hs485d writes its registered XML-RPC callbacks into, as rfd has one.
+ 		// It has to exist on the real /var before the unit starts, because the unit shows the
+ 		// daemon a /var of its own and binds this file in: a missing bind source is skipped, and
+@@ -212,12 +216,12 @@
+ // /etc/config carries: that file is the boot render's own output plus what the pages wrote into
+ // it, so re-rendering keeps the plan and cannot drop what the user configured. An empty or
+ // unreadable /etc/config file changes nothing - a run that wrote a /var file is not undone here.
+-func varConf(d Detector, daemon string, logf func(string, ...any)) {
++func varConf(d Detector, daemon string, p Plan, logf func(string, ...any)) {
+ 	conf := readFile(d.path("/etc/config/" + daemon + ".conf"))
+ 	if strings.TrimSpace(conf) == "" {
+ 		return
+ 	}
+-	out := VarRFDConf(conf)
++	out := p.runtimeRFDConf(conf)
+ 	if daemon == "hs485d" {
+ 		out = VarHS485DConf(conf)
+ 	}
+--- a/internal/radio/rfdconf.go
++++ b/internal/radio/rfdconf.go
+@@ -140,6 +140,11 @@
+ // section added or switched off. Returns the file, whether the local section is active and
+ // whether a USB adapter section is.
+ func EditRFDConf(conf string, exists bool, tmpl string, hmrf *Role, mmdBidcos bool) (string, bool, bool) {
++	realModule := hmrf != nil && (hmrf.Hardware == "HM-MOD-RPI-PCB" || hmrf.Hardware == "RPI-RF-MOD" || hmrf.Hardware == "HMIP-RFUSB")
++	return editRFDConf(conf, exists, tmpl, hmrf, realModule && mmdBidcos)
++}
++
++func editRFDConf(conf string, exists bool, tmpl string, hmrf *Role, enableLocal bool) (string, bool, bool) {
+ 	if !exists {
+ 		conf = tmpl
+ 	} else {
+@@ -154,9 +159,8 @@
+ 	// the lines without the file's final newline: sed sees no line after it
+ 	hadNL := strings.HasSuffix(conf, "\n")
+ 	lines := strings.Split(strings.TrimSuffix(conf, "\n"), "\n")
+-	realModule := hmrf != nil && (hmrf.Hardware == "HM-MOD-RPI-PCB" || hmrf.Hardware == "RPI-RF-MOD" || hmrf.Hardware == "HMIP-RFUSB")
+ 	local := false
+-	if realModule && mmdBidcos {
++	if enableLocal {
+ 		local = true
+ 		hasCommented, hasActive := false, false
+ 		for _, l := range lines {
+--- a/internal/radio/render.go
++++ b/internal/radio/render.go
+@@ -198,12 +198,24 @@
+ 	return "java -Dos.arch=" + arch + " " + JavaOptions(p) + " -Dlog4j.configurationFile=file:///var/etc/log4j2.xml -Dfile.encoding=ISO-8859-1 -cp " + cp + " " + class + " " + args
+ }
+ 
++// Only the container runtime file uses the private PTY.
++func (p Plan) runtimeRFDConf(conf string) string {
++	out := VarRFDConf(conf)
++	if p.MultimacdUDS {
++		out = strings.Replace(out, "ComPortFile = /dev/mmd_bidcos", "ComPortFile = "+p.RFD.Node, 1)
++	}
++	return out
++}
++
+ // Render produces every file and command line of the plan.
+ func Render(in Inputs, p Plan) Files {
+ 	f := Files{VarFiles: VarFiles(p), Commands: map[string]string{}}
+ 	f.HMMode = RenderHMMode(in.Env, p)
+ 	if p.Multimacd.Run {
+ 		f.MultimacdConf = MultimacdConf(in.TemplateMultimacdConf, p.Multimacd.Node)
++		if p.MultimacdUDS {
++			f.MultimacdConf = strings.Replace(f.MultimacdConf, "/dev/eq3loop", "unix:/var/run/mmd", 1)
++		}
+ 		f.Commands["multimacd"] = "/bin/multimacd -f /var/etc/multimacd.conf -l " + p.LogLevels.Multimacd
+ 	}
+ 	if p.Mode == "HM-LGW" {
+@@ -213,7 +225,7 @@
+ 		return f
+ 	}
+ 	f.RFDConf = p.RFDConf
+-	f.VarRFDConf = VarRFDConf(p.RFDConf)
++	f.VarRFDConf = p.runtimeRFDConf(p.RFDConf)
+ 	if p.RFD.Run {
+ 		f.Commands["rfd"] = "/bin/rfd -f /var/etc/rfd.conf -l " + p.LogLevels.RFD
+ 	}
