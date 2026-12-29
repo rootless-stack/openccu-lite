@@ -39,7 +39,6 @@ NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
 EnvironmentFile=%h/config/env
-Volume=%h/data:/usr/local:z
 Volume=%h/logic-data:/var/lib/logic:z
 Volume=%h/config/logic:/etc/openccu-logic:ro,z
 Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=32m
