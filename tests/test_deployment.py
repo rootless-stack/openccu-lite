@@ -1,0 +1,217 @@
+"""Compare rendered Compose services with Podman-generated user units."""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+QUADLET = ROOT / "quadlet"
+LAN_MEMBERS = {"occulited", "hmipserver", "rfd", "hs485d"}
+
+
+def compose(bmcond, lan):
+    cmd = ["docker", "compose", "--env-file", "/dev/null", "-f", "docker-compose.yml"]
+    if bmcond:
+        cmd.extend(["-f", "compose.bmcond.example.yml"])
+    else:
+        cmd.extend(["--profile", "langw"])
+    if lan:
+        cmd.extend(["-f", "compose.lan.yml"])
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPENCCU_", "BMCOND_", "COMPOSE_", "OCCULITED_"))}
+    return json.loads(subprocess.check_output([*cmd, "config", "--format", "json"], cwd=ROOT, env=env))
+
+
+def units(bmcond, lan):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for unit in QUADLET.glob("*.container"):
+            shutil.copy(unit, root)
+
+        def drop_in(service, source):
+            dest = root / f"openccu-{service}.container.d"
+            dest.mkdir(exist_ok=True)
+            shutil.copy(QUADLET / source, dest / Path(source).name.removesuffix(".example"))
+
+        if bmcond:
+            for service in ("radio-init", "rfd"):
+                drop_in(service, "drop-ins/openccu-radio-init-radioless.conf.example")
+            drop_in("hmipserver", "drop-ins/openccu-hmipserver-bmcond.conf.example")
+        if lan:
+            shutil.copy(QUADLET / "lan/openccu-lan.pod.example", root / "openccu-lan.pod")
+            for service in LAN_MEMBERS:
+                drop_in(service, "lan/member.conf")
+
+        cmd = [
+            os.environ.get("ENGINE", "podman"),
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            f"{root}:/units:ro",
+            "-e",
+            "QUADLET_UNIT_DIRS=/units",
+            os.environ["PODMAN"],
+            "/usr/libexec/podman/quadlet",
+            "-dryrun",
+            "-user",
+        ]
+        output = subprocess.check_output(cmd, text=True)
+    return dict(re.findall(r"^---openccu-([\w-]+)\.service---\n(.*?)(?=^---|\Z)", output, re.M | re.S))
+
+
+def values(unit, key):
+    # systemd list directives can be repeated or cleared by a drop-in.
+    result = []
+    for value in re.findall(rf"^{key}=(.*)$", unit, re.M):
+        if not value:
+            result.clear()
+        else:
+            result.append(value)
+    return result
+
+
+def tmpfs(spec):
+    path, options = spec.split(":")
+    return path, frozenset(options.split(",")) - {"notmpcopyup"}
+
+
+class Deployment(unittest.TestCase):
+    def test_boot_anchor(self):
+        anchor = (ROOT / "systemd/openccu.service").read_text()
+        self.assertIn("default.target", values(anchor, "WantedBy"))
+        self.assertEqual(values(anchor, "RemainAfterExit"), ["yes"])
+
+    def test_services(self):
+        for bmcond in (False, True):
+            for lan in (False, True):
+                config = compose(bmcond, lan)
+                services = config["services"]
+                for volume in ("openccu-run", "openccu-var"):
+                    self.assertEqual(config["volumes"][volume]["driver_opts"]["type"], "tmpfs")
+                generated = units(bmcond, lan)
+                # The LAN relay is checked by tests/lan.sh. Driverless Compose
+                # omits units that systemd skips via radio-plan conditions.
+                if lan:
+                    generated.pop("lan-pod")
+                omitted = {"multimacd", "hmlangw"} if bmcond else set()
+                self.assertEqual(services.keys() - {"lan"}, generated.keys() - omitted)
+                for name, unit in generated.items():
+                    with self.subTest(bmcond=bmcond, lan=lan, service=name):
+                        if name not in ("radio-init", "occulited"):
+                            conditions = [f"%t/openccu-lite/run/radio/{name}.enabled"]
+                            if name == "hmipserver":
+                                conditions = (
+                                    [] if bmcond else [*conditions, "!%t/openccu-lite/run/radio/hmipserver.fatal"]
+                                )
+                            self.assertCountEqual(values(unit, "ConditionPathExists"), conditions)
+                        if name not in omitted:
+                            self.compare_service(name, services[name], unit, lan, bmcond)
+
+    def compare_service(self, name, service, unit, lan, bmcond):
+        # Decode systemd's space escape inside quoted Podman arguments.
+        argv = shlex.split(values(unit, "ExecStart")[-1].replace(r"\x20", " "))
+
+        def options(flag):
+            return [argv[i + 1] for i, arg in enumerate(argv) if arg == flag]
+
+        self.assertEqual(options("--name"), [service["container_name"]])
+        self.assertEqual(argv[-2:], [service["image"], *service["command"]])
+        self.assertEqual(options("--user"), [service["user"]])
+        self.assertEqual(service["entrypoint"], ["/usr/libexec/openccu-lite/compose-start.sh"])
+        self.assertTrue(service["read_only"] and "--read-only" in argv)
+        self.assertIn("--security-opt=no-new-privileges", argv)
+        self.assertIn("no-new-privileges:true", service["security_opt"])
+        self.assertEqual(options("--cap-drop"), ["all"])
+        self.assertEqual(service["cap_drop"], ["ALL"])
+        self.assertFalse(service.get("privileged") or service.get("cap_add"))
+        self.assertFalse({"--privileged", "--cap-add"} & set(argv))
+
+        if lan and name in LAN_MEMBERS:
+            self.assertEqual(service["network_mode"], "service:lan")
+            self.assertIn("%t/openccu-lan-pod.pod-id", options("--pod-id-file"))
+            self.assertFalse(options("--network"))
+        else:
+            self.assertEqual(options("--network"), [service["network_mode"]])
+        self.assertCountEqual(options("--device"), [f"{d['source']}:{d['target']}" for d in service.get("devices", [])])
+        self.assertCountEqual(map(tmpfs, options("--tmpfs")), map(tmpfs, service["tmpfs"]))
+        sources = {
+            "openccu-run": "%t/openccu-lite/run",
+            "openccu-var": "%t/openccu-lite/var",
+        }
+        mounts = []
+        for mount in service["volumes"]:
+            if mount["type"] == "volume":
+                self.assertTrue(mount["volume"]["nocopy"])
+                self.assertIn(mount["source"], sources)
+                source = sources[mount["source"]]
+            else:
+                self.assertEqual(mount["type"], "bind")
+                self.assertEqual(Path(mount["source"]).resolve(), (ROOT / "data").resolve())
+                source = "%h/data"
+            mode = "ro,z" if mount.get("read_only") else "z"
+            mounts.append(f"{source}:{mount['target']}:{mode}")
+        self.assertCountEqual(options("-v"), mounts)
+        if name == "multimacd":
+            for limit in ("nofile", "rtprio"):
+                value = int(values(unit, "Limit" + limit.upper())[-1])
+                self.assertEqual(service["ulimits"][limit], {"soft": value, "hard": value})
+        if bmcond and name == "hmipserver":
+            self.assertIn("BMCOND_ARGS=" + service["environment"]["BMCOND_ARGS"], options("--env"))
+            self.assertEqual(service["environment"]["BMCOND_API_BIND"], "127.0.0.1")
+
+        self.assertIn("openccu.service", values(unit, "WantedBy"))
+        self.assertIn("openccu.service", " ".join(values(unit, "PartOf")).split())
+        self.assertEqual(service["restart"], "unless-stopped")
+        health = service["healthcheck"]["test"]
+        if name == "radio-init":
+            directories = " ".join(values(unit, "ExecStartPre")).split()
+            for path in ("%t/openccu-lite/run", "%t/openccu-lite/var"):
+                self.assertIn(path, directories)
+            self.assertEqual(values(unit, "Type"), ["oneshot"])
+            self.assertEqual(values(unit, "RemainAfterExit"), ["yes"])
+            self.assertEqual(health, ["CMD", "test", "-e", "/run/occulite/compose-ready"])
+            return
+
+        deps = service["depends_on"]
+        after = " ".join(values(unit, "After")).split()
+        self.assertEqual(deps["radio-init"]["condition"], "service_healthy")
+        self.assertIn("openccu-radio-init.service", after)
+        # Ordering after a skipped systemd unit does not start it. Compose
+        # removes that dependency entirely in the driverless profile.
+        ordered = {dep.removeprefix("openccu-").removesuffix(".service") for dep in after if dep.startswith("openccu-")}
+        if bmcond:
+            ordered.discard("multimacd")
+        if "lan-pod" in ordered:
+            ordered.remove("lan-pod")
+            ordered.add("lan")
+        self.assertEqual(deps.keys(), ordered)
+        for dep in ordered:
+            self.assertTrue(deps[dep]["required"])
+        if "multimacd" in ordered:
+            self.assertEqual(deps["multimacd"]["condition"], "service_started")
+        self.assertEqual(values(unit, "Restart"), ["always" if name == "occulited" else "on-failure"])
+        self.assertIn("--sdnotify=healthy", argv)
+        self.assertEqual(options("--health-on-failure"), ["kill"])
+        probe = json.loads(options("--health-cmd")[0])
+        self.assertEqual(json.loads(options("--health-startup-cmd")[0]), probe)
+        if name == "occulited":
+            self.assertEqual(health, ["CMD", *probe])
+        else:
+            # Compose also treats an intentionally dormant service as healthy.
+            if probe == ["grep", "-q", name, "/proc/1/cmdline"]:
+                probe = ["pgrep", "-x", name]
+            check = shlex.join(probe)
+            if name == "hmipserver":
+                check = f"(test ! -e /tmp/hmipserver-fatal && {check})"
+            self.assertEqual(health, ["CMD-SHELL", "test -e /tmp/disabled || " + check])
+
+
+if __name__ == "__main__":
+    unittest.main()

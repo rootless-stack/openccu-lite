@@ -93,7 +93,13 @@ If you only use **Homematic IP** (`HmIP-RF` + `VirtualDevices`) and want a zero-
   BMCOND_ARGS="-E 192.0.2.50 --start-app" \
     docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
   ```
-- **Podman Quadlets:** Copy [openccu-radio-init-radioless.conf.example](quadlet/drop-ins/openccu-radio-init-radioless.conf.example) and [openccu-hmipserver-bmcond.conf.example](quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example) into `~/.config/containers/systemd/openccu-{radio-init,hmipserver}.container.d/`, set `Environment="BMCOND_ARGS=..."`, and restart `openccu.service`.
+- **Podman Quadlets:** Install the following drop-ins under `~/.config/containers/systemd/`. Set `BMCOND_ARGS` in the HmIP drop-in, run `systemctl --user daemon-reload` and restart `openccu.service`.
+
+  | Source in [quadlet/drop-ins](quadlet/drop-ins/) | Destination |
+  | --- | --- |
+  | `openccu-radio-init-radioless.conf.example` | `openccu-radio-init.container.d/radioless.conf` |
+  | `openccu-radio-init-radioless.conf.example` | `openccu-rfd.container.d/radioless.conf` |
+  | `openccu-hmipserver-bmcond.conf.example` | `openccu-hmipserver.container.d/bmcond.conf` |
 
 `bmcond`'s unauthenticated `:9126` API is locked to `127.0.0.1` by default. See [docs/radio-modules.md](docs/radio-modules.md#experimental-driverless-hmip-via-bmcond-no-host-dkms) for firmware requirements (`DualCoPro_App`), USB passthrough, and caveats.
 

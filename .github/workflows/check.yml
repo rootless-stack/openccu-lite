@@ -52,6 +52,8 @@ jobs:
             "$PODMAN" /usr/libexec/podman/quadlet -dryrun -user >/dev/null
       - name: Validate private pod and Compose with and without bmcond
         run: tests/lan.sh
+      - name: Compare generated Quadlet and Compose services
+        run: python3 tests/test_deployment.py
       - name: Test cold start and unordered Docker restart
         run: tests/compose-start.sh
       - name: Validate docker-compose.yml
