@@ -1,0 +1,418 @@
+diff --git a/README.md b/README.md
+index b152bf4..6ba4aab 100644
+--- a/README.md
++++ b/README.md
+@@ -173,6 +173,15 @@ update.
+ - `HMIPServer`: `Adapter.1.Port=/run/hmip` and
+   `-Dgnu.io.rxtx.SerialPorts=/run/hmip`.
+ 
++For clients in separate containers, either path may instead be a Unix
++stream socket, e.g. `--bidcos=unix:/run/radio/bidcos.sock` and
++`--hmip=unix:/run/radio/hmip.sock`. Use a private shared directory and
++the same UID (socket mode 0600). Each endpoint accepts one client and
++carries the same byte stream as the PTY. Serial-only clients need a
++local PTY bridge. Restart both clients when the daemon exits. After an
++unclean exit remove stale sockets before starting a new instance. Existing
++paths block startup. Configure clients manually in this mode.
++
+ Both paths appear when the module is ready.  One of the two options is
+ enough if only one of the servers is used.
+ 
+diff --git a/concentrator.c b/concentrator.c
+index e08d3c6..18a52d9 100644
+--- a/concentrator.c
++++ b/concentrator.c
+@@ -1071,12 +1071,12 @@ static void pump_start_direct(struct pump *p)
+ }
+ 
+ /* … and as soon as it has answered, let the servers in. */
+-static void pump_finish_direct(struct pump *p)
++static bool pump_finish_direct(struct pump *p)
+ {
+     if (direct_ready(p->direct)) {
+         p->ask_end = 0;
+         p->failed = false;
+-        direct_begin(p->direct);            /* first, as in pump_start() */
++        if (!direct_begin(p->direct)) return false;
+         link_move(LINK_STARTING, LINK_UP, NULL);    /* unless lost again */
+     } else if (mono_ms() >= p->ask_end) {
+         p->ask_end = 0;
+@@ -1085,6 +1085,7 @@ static void pump_finish_direct(struct pump *p)
+     } else if (direct_silent(p->direct)) {
+         direct_module_late(p->direct);      /* ask again from the beginning */
+     }
++    return true;
+ }
+ 
+ /* Module → client.  Returns -1 if the transport is gone. */
+@@ -1274,8 +1275,12 @@ static int pump_run_direct(struct pump *p)
+          * for any other reason. */
+         if (!pump_module_usable(p)) direct_module_down(p->direct);
+         if (link_get_state() == LINK_STARTING) {
+-            if (p->ask_end) pump_finish_direct(p);
+-            else if (mono_ms() >= p->start_at) pump_start_direct(p);
++            if (p->ask_end) {
++                if (!pump_finish_direct(p)) {
++                    pump_stopped();
++                    return 1;
++                }
++            } else if (mono_ms() >= p->start_at) pump_start_direct(p);
+         }
+         if (g_stop) break;
+ 
+@@ -1371,6 +1376,7 @@ static void usage(const char *prog)
+         "                       module itself.\n"
+         "\n"
+         "PTYs for rfd and HMIPServer without multimacd (instead of --raw-uart):\n"
++        "  Prefix either path with unix: for a Unix stream socket (absolute path).\n"
+         "  --bidcos=PATH        Symlink to the PTY for rfd (ComPortFile, type CCU2)\n"
+         "  --hmip=PATH          Symlink to the PTY for HMIPServer (Adapter.1.Port)\n"
+         "                       One of the two is enough.  They appear as soon as the\n"
+@@ -1588,6 +1594,7 @@ int main(int argc, char *argv[])
+     const char *links[] = { raw_uart_link, bidcos_link, hmip_link };
+     for (size_t i = 0; i < sizeof(links) / sizeof(links[0]); ++i) {
+         struct stat lst;
++        if (i && !strncmp(links[i], "unix:", 5)) continue;
+         if (links[i][0] && lstat(links[i], &lst) == 0 && S_ISLNK(lst.st_mode)) unlink(links[i]);
+     }
+ 
+diff --git a/direct.c b/direct.c
+index 2d39091..7409dd0 100644
+--- a/direct.c
++++ b/direct.c
+@@ -555,7 +555,7 @@ static void serve(struct direct *d, struct port *port, hmu_decoder_t *dec, short
+         hmu_decoder_feed(dec, buf, (size_t)n);
+         return;
+     }
+-    if (revents & POLLHUP) {
++    if (n == 0 || (revents & (POLLHUP | POLLERR))) {
+         port_client_left(port);
+         if (port == &d->bidcos) {
+             bidcos_mac_rfd_closed(d->mac, now_ms());
+@@ -583,17 +583,17 @@ struct direct *direct_new(const struct direct_cfg *cfg)
+     if (!d) return NULL;
+     d->cfg = *cfg;
+     d->bidcos = (struct port){ .tag = "bidcos", .link_path = cfg->bidcos_path,
+-                               .verbose = cfg->verbose, .master_fd = -1 };
++                               .verbose = cfg->verbose, .master_fd = -1, .listener = -1 };
+     d->hmip   = (struct port){ .tag = "hmip", .link_path = cfg->hmip_path,
+-                               .verbose = cfg->verbose, .master_fd = -1 };
++                               .verbose = cfg->verbose, .master_fd = -1, .listener = -1 };
+     hmu_decoder_init(&d->from_module, on_module_frame, d);
+     for (int i = 0; i < 256; ++i) d->last[i] = (struct last){ -1, -1 };
+ 
+     if (cfg->bidcos_path) {
+         d->mac = bidcos_mac_new(&mac_ops, d);
+-        if (!d->mac || port_open(&d->bidcos) < 0) { direct_free(d); return NULL; }
++        if (!d->mac || port_open_direct(&d->bidcos) < 0) { direct_free(d); return NULL; }
+     }
+-    if (cfg->hmip_path && port_open(&d->hmip) < 0) { direct_free(d); return NULL; }
++    if (cfg->hmip_path && port_open_direct(&d->hmip) < 0) { direct_free(d); return NULL; }
+     return d;
+ }
+ 
+@@ -669,16 +669,21 @@ bool direct_ready(const struct direct *d)
+ }
+ 
+ /* Let the server in, if the module's firmware can serve it at all. */
+-static void offer(struct port *p, bool can, const char *protocol)
++static bool offer(struct port *p, bool can, const char *protocol)
+ {
+-    if (p->master_fd < 0) return;
++    if (p->master_fd < 0) return true;
+     if (!can) {
+         fprintf(stderr, "%s: this module's firmware does not do %s\n", p->tag, protocol);
+-        return;
++        return true;
++    }
++    if (p->published) return true;
++    if (!port_publish(p)) return false;
++    if (p->listener >= 0) {
++        fprintf(stderr, "%s: listening on %s\n", p->tag, p->link_path);
++        return true;
+     }
+-    if (p->published) return;
+-    port_publish(p);
+     fprintf(stderr, "%s: PTY %s <- %s\n", p->tag, p->link_path, p->slave_name);
++    return true;
+ }
+ 
+ /* Make HMIPServer set the module up (again).  Until it has got the SGTIN it waits
+@@ -693,16 +698,17 @@ static void hmip_start_over(struct direct *d)
+         hmip_started(d, HMIP_TAG_APP);
+ }
+ 
+-void direct_begin(struct direct *d)
++bool direct_begin(struct direct *d)
+ {
+-    offer(&d->bidcos, d->has_bidcos, "BidCoS");
+-    offer(&d->hmip, d->has_hmip, "HomeMatic IP");
++    if (!offer(&d->bidcos, d->has_bidcos, "BidCoS")) return false;
++    if (!offer(&d->hmip, d->has_hmip, "HomeMatic IP")) return false;
+     if (d->hmip.client && (d->hmip_restart || hmip_setup_question(&d->setup))) {
+         fprintf(stderr, "hmip: HMIPServer has to set the module up%s\n", d->hmip_restart ? " again" : "");
+         hmip_setup_begins(&d->setup, now_ms());
+         hmip_start_over(d);
+     }
+     d->hmip_restart = false;
++    return true;
+ }
+ 
+ void direct_from_module(struct direct *d, const uint8_t *buf, size_t n)
+@@ -765,12 +771,14 @@ int direct_poll(struct direct *d, int module_fd, int timeout_ms)
+         && wait > NO_CLIENT_POLL_MS)
+         wait = NO_CLIENT_POLL_MS;
+ 
+-    struct pollfd pfd[3] = {
++    struct pollfd pfd[] = {
+         { .fd = module_fd, .events = POLLIN },
+         port_pollfd(&d->bidcos),
+         port_pollfd(&d->hmip),
++        { .fd = d->bidcos.published ? d->bidcos.listener : -1, .events = POLLIN },
++        { .fd = d->hmip.published ? d->hmip.listener : -1, .events = POLLIN },
+     };
+-    int r = poll(pfd, 3, wait);
++    int r = poll(pfd, sizeof(pfd) / sizeof(pfd[0]), wait);
+     if (r < 0) {
+         if (errno == EINTR) return 0;
+         fprintf(stderr, "direct: poll: %s\n", strerror(errno));
+diff --git a/direct.h b/direct.h
+index d0ca86b..cb49667 100644
+--- a/direct.h
++++ b/direct.h
+@@ -46,7 +46,7 @@ bool direct_can_serve(const struct direct *d, const char *tag);
+  * direct_ready() returns true, call direct_begin() to let the servers in. */
+ void direct_module_up(struct direct *d, const char *tag, bool restarted);
+ bool direct_ready(const struct direct *d);
+-void direct_begin(struct direct *d);
++bool direct_begin(struct direct *d);
+ 
+ /* The module cannot be reached, or it was reset.  May be called repeatedly. */
+ void direct_module_down(struct direct *d);
+diff --git a/port.c b/port.c
+index 7aa1013..35f4b29 100644
+--- a/port.c
++++ b/port.c
+@@ -11,10 +11,14 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
+ #include <unistd.h>
+ 
+ int port_open(struct port *p)
+ {
++    p->listener = -1;
+     int slave_fd = -1;
+     if (openpty(&p->master_fd, &slave_fd, p->slave_name, NULL, NULL) < 0) {
+         fprintf(stderr, "%s: openpty failed: %s\n", p->tag, strerror(errno));
+@@ -37,9 +41,32 @@ int port_open(struct port *p)
+     return 0;
+ }
+ 
++/* Keep --raw-uart on the original PTY path. Until a client connects,
++ * master_fd is the listener, so a configured port still has a valid fd. */
++int port_open_direct(struct port *p)
++{
++    if (strncmp(p->link_path, "unix:", 5)) return port_open(p);
++    p->link_path += 5;
++    if (*p->link_path != '/' || strlen(p->link_path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
++        fprintf(stderr, "%s: invalid Unix socket path: %s\n", p->tag, p->link_path);
++        return -1;
++    }
++    p->listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++    if (p->listener < 0) {
++        perror("socket");
++        return -1;
++    }
++    p->master_fd = p->listener;
++    p->queue = malloc(PORT_QUEUE_MAX);
++    if (!p->queue) { port_close(p); return -1; }
++    return 0;
++}
++
+ void port_close(struct port *p)
+ {
+-    if (p->master_fd >= 0) close(p->master_fd);
++    if (p->master_fd >= 0 && p->master_fd != p->listener) close(p->master_fd);
++    if (p->listener >= 0) close(p->listener);
++    p->listener = -1;
+     p->master_fd = -1;
+     if (p->published) unlink(p->link_path);
+     p->published = false;
+@@ -48,9 +75,25 @@ void port_close(struct port *p)
+     p->queued = 0;
+ }
+ 
+-void port_publish(struct port *p)
++bool port_publish(struct port *p)
+ {
+-    if (p->published) return;
++    if (p->published) return true;
++    if (p->listener >= 0) {
++        struct sockaddr_un addr = { .sun_family = AF_UNIX };
++        strcpy(addr.sun_path, p->link_path);
++        /* Never unlink another instance's socket or replace a file. */
++        if (bind(p->listener, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
++            perror(p->link_path);
++            return false;
++        }
++        p->published = true;
++        if (chmod(p->link_path, 0600) || listen(p->listener, 1)) {
++            perror(p->link_path);
++            port_close(p);
++            return false;
++        }
++        return true;
++    }
+     unlink(p->link_path);
+     if (symlink(p->slave_name, p->link_path) < 0) {
+         fprintf(stderr,
+@@ -59,6 +102,7 @@ void port_publish(struct port *p)
+     } else {
+         p->published = true;
+     }
++    return true; /* PTY can still be opened by name */
+ }
+ 
+ short port_events(const struct port *p)
+@@ -70,11 +114,18 @@ short port_events(const struct port *p)
+ /* POLLHUP on the master = nobody has the slave side open. */
+ bool port_look_for_client(struct port *p)
+ {
+-    if (p->client || p->master_fd < 0) return false;
++    if (p->master_fd < 0) return false;
++    if (p->listener >= 0) {
++        if (!p->published) return false;
++        int fd = accept4(p->listener, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
++        if (fd < 0) return false;
++        if (p->client) { close(fd); return false; }
++        p->master_fd = fd;
++    } else if (p->client) return false;
+     short ev = port_events(p);
+     /* POLLIN | POLLHUP: opened, written to and closed again since we last
+      * looked.  Treat it like a client that is about to leave. */
+-    if ((ev & POLLHUP) && !(ev & POLLIN)) return false;
++    if (p->listener < 0 && (ev & POLLHUP) && !(ev & POLLIN)) return false;
+     p->client = true;
+     fprintf(stderr, "%s: client attached\n", p->tag);
+     return true;
+@@ -91,6 +142,11 @@ void port_client_left(struct port *p)
+     p->overrun = false;
+     fprintf(stderr, "%s: client detached\n", p->tag);
+ 
++    if (p->listener >= 0) {
++        close(p->master_fd);
++        p->master_fd = p->listener;
++        return;
++    }
+     int flags = O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC;
+     int fd = ioctl(p->master_fd, TIOCGPTPEER, flags);
+     if (fd < 0) fd = open(p->slave_name, flags);
+diff --git a/port.h b/port.h
+index 46d2245..ed007b5 100644
+--- a/port.h
++++ b/port.h
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+-/* port.h — a PTY that stands in for the serial device of a radio module.
++/* port.h — a PTY or Unix stream socket that stands in for the serial device of a radio module.
+  *
+- * The client opens it through a symlink.  Nothing reports an open(), so
++ * A PTY client opens it through a symlink.  Nothing reports an open(), so
+  * port_look_for_client() has to be called every now and then.  That the last
+  * client has closed it shows up as POLLHUP on the master side.
+  */
+@@ -25,6 +25,7 @@ struct port {
+     int         verbose;
+ 
+     int         master_fd;      /* -1 = not open */
++    int         listener;       /* Unix port only, otherwise -1 */
+     char        slave_name[128];
+     struct termios tio;         /* line settings a client finds */
+     bool        published;      /* link_path exists */
+@@ -35,11 +36,12 @@ struct port {
+     bool        overrun;        /* queue is full, frames are being dropped */
+ };
+ 
++int   port_open_direct(struct port *p); /* unix:/absolute/path or a normal PTY */
+ int   port_open(struct port *p);
+ void  port_close(struct port *p);           /* also removes the symlink */
+ 
+-/* Create the symlink.  The path is what clients wait for. */
+-void  port_publish(struct port *p);
++/* Create the symlink or start listening.  The path is what clients wait for. */
++bool  port_publish(struct port *p);
+ 
+ /* poll() events of the master side, without waiting. */
+ short port_events(const struct port *p);
+diff --git a/tools/test_unix_port.c b/tools/test_unix_port.c
+new file mode 100644
+index 0000000..0a97347
+--- /dev/null
++++ b/tools/test_unix_port.c
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// cc -D_GNU_SOURCE -I. tools/test_unix_port.c port.c -lutil -o test-port
++#include "port.h"
++#include <assert.h>
++#include <poll.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++static int attach(struct port *p)
++{
++    struct sockaddr_un addr = { .sun_family = AF_UNIX };
++    strcpy(addr.sun_path, p->link_path);
++    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
++    assert(fd >= 0);
++    assert(connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
++    return fd;
++}
++
++int main(void)
++{
++    char dir[] = "/tmp/bmcond-test-XXXXXX";
++    assert(mkdtemp(dir));
++    char path[128] = "unix:";
++    strcat(strcat(path, dir), "/radio");
++    struct port p = { .tag = "test", .link_path = path };
++    assert(!port_open_direct(&p));
++    assert(access(p.link_path, F_OK) < 0);
++    assert(port_publish(&p));
++    struct stat st;
++    assert(!stat(p.link_path, &st) && S_ISSOCK(st.st_mode) && (st.st_mode & 0777) == 0600);
++    struct port other = { .tag = "other", .link_path = path };
++    assert(!port_open_direct(&other));
++    assert(!port_publish(&other));
++    port_close(&other);
++    for (int i = 0; i < 2; i++) {
++        int fd = attach(&p);
++        assert(port_look_for_client(&p));
++        int extra = attach(&p);
++        assert(!port_look_for_client(&p));
++        char c;
++        assert(read(extra, &c, 1) == 0);
++        close(extra);
++        assert(read(fd, &c, 1) < 0);
++        assert(write(fd, "x", 1) == 1);
++        assert(read(p.master_fd, &c, 1) == 1 && c == 'x');
++        assert(port_send(&p, (const uint8_t *)"y", 1));
++        assert(read(fd, &c, 1) == 1 && c == 'y');
++        while (port_send(&p, (const uint8_t *)"z", 1) && !p.queued) {}
++        assert(p.queued);
++        close(fd);
++        assert(port_events(&p) & POLLHUP);
++        port_client_left(&p);
++        assert(!p.queued);
++    }
++    port_close(&p);
++    assert(!rmdir(dir));
++    return 0;
++}
