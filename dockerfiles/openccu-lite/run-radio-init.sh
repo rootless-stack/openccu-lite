@@ -6,6 +6,9 @@
 #    render /var/etc/*.conf + InterfacesList.xml, and write <daemon>.{env,enabled}.
 set -eu
 
+# shellcheck source=/dev/null
+. /usr/libexec/openccu-lite/radio-helper.sh
+
 mkdir -p \
   /usr/local/etc/config \
   /usr/local/etc/occulite \
@@ -45,4 +48,8 @@ if [ ! -f /var/hm_mode ]; then
   printf "HM_HOST='oci'\nHM_MODE='NORMAL'\n" >/var/hm_mode
 fi
 
-exec /usr/bin/occulited radio run
+rm -f /run/occulite/radio/bmcond.enabled
+/usr/bin/occulited radio run
+if [ -n "$BMCOND_DUAL" ]; then
+  touch /run/occulite/radio/bmcond.enabled
+fi

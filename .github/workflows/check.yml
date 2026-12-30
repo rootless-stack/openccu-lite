@@ -10,6 +10,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
+      - compose.bmcond-dual.example.yml
       - compose.lan.yml
       - dockerfiles/**
       - tests/**
@@ -22,6 +23,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
+      - compose.bmcond-dual.example.yml
       - compose.lan.yml
       - dockerfiles/**
       - tests/**

@@ -51,6 +51,7 @@ run_check "$ref" sh -eu -c '
     for bin in \
         /usr/bin/occulited \
         /usr/bin/flash-hmcfgusb \
+        /usr/bin/uds-pty-bridge \
         /usr/bin/busmatic-concentrator \
         /sbin/reboot \
         /bin/detect_radio_module \
@@ -69,6 +70,8 @@ run_check "$ref" sh -eu -c '
     done
 
     for wrapper in \
+        run-bmcond.sh \
+        radio-health.sh \
         compose-start.sh \
         run-radio-init.sh \
         run-multimacd.sh \
@@ -86,6 +89,7 @@ run_check "$ref" sh -eu -c '
     java -version >/dev/null 2>&1
 
     for file in \
+        /boot/VERSION \
         /opt/HMServer/HMIPServer.jar \
         /opt/HMServer/HMServer.jar \
         /opt/HMServer/coupling/ESHBridge.jar \
@@ -121,6 +125,7 @@ run_check "$ref" sh -eu -c '
         /bin/crypttool \
         /bin/SetInterfaceClock \
         /usr/bin/flash-hmcfgusb \
+        /usr/bin/uds-pty-bridge \
         /usr/bin/busmatic-concentrator \
         /usr/lib/openccu-lite/libbindlo.so \
         /usr/lib/openccu-lite/libNRJavaSerial.so \
@@ -184,3 +189,55 @@ run_check \
         -d "{\"method\":\"Event.poll\",\"params\":{\"_session_id_\":\"invalid\"}}" \
         http://127.0.0.1:18183/api/homematic.cgi | grep -q "JSONRPCError"
 ' sh "$(cat "$(dirname "$0")/../quadlet/lan/relay.tcl")"
+
+# 4. Exercise PTY reopens, backpressure and socket EOF on Linux.
+run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    "$ref" perl <"$(dirname "$0")/uds-bridge.pl"
+
+# 5. Generate a dual plan and start each real client against a local test socket.
+# shellcheck disable=SC2016
+run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-privileges \
+    --memory=512m --hostname localhost --env BMCOND_DUAL=1 \
+    --tmpfs /usr/local:rw,noexec,nosuid,nodev,mode=1777,size=32m \
+    --tmpfs /run/occulite:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    --tmpfs /var:rw,noexec,nosuid,nodev,mode=1777,size=32m \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
+    --tmpfs /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m \
+    "$ref" sh -eu -c '
+    cd /usr/libexec/openccu-lite
+    command -v flock
+    mkdir -p /usr/local/etc/config /var/bmcond
+    cp /etc/config_templates/rfd.conf /etc/config/rfd.conf
+    printf "\n[Interface 1]\nType = HMLGW2\nName = test-gateway\n" >>/etc/config/rfd.conf
+    ./run-radio-init.sh
+    ./run-radio-init.sh
+    for name in BidCos-RF HmIP-RF VirtualDevices; do
+        test "$(grep -c "<name>$name</name>" /etc/config/InterfacesList.xml)" = 1
+    done
+    for name in bmcond rfd hmipserver; do test -e "/run/occulite/radio/$name.enabled"; done
+    test ! -e /run/occulite/radio/multimacd.enabled
+    grep -qx "Adapter.1.Port=/tmp/radio/mmd_hmip" /var/etc/crRFD.conf
+    grep -qx "Legacy.BindAddress=127.0.0.1" /var/etc/crRFD.conf
+    if BMCOND_ARGS=conflict ./run-hmipserver.sh; then exit 1; fi
+    if BMCOND_DUAL=invalid ./run-rfd.sh; then exit 1; fi
+    # No hardware: the real backend should retry without publishing either
+    # port. Its exclusive lock must reject a second backend.
+    export BMCOND_ARGS="-t /dev/absent-radio"
+    ./run-bmcond.sh &
+    backend=$!
+    sleep 1
+    kill -0 "$backend"
+    if ./radio-health.sh bmcond; then exit 1; fi
+    if flock -n /var/bmcond/owner.lock true; then exit 1; fi
+    kill "$backend"
+    # Interrupted initial connect returns failure in bmcond 2026.12.2.
+    wait "$backend" || test "$?" = 1
+    unset BMCOND_ARGS
+    perl
+    grep -qx "Name = test-gateway" /var/etc/rfd.conf
+    grep -qx "ComPortFile = /tmp/radio/mmd_bidcos" /var/etc/rfd.conf
+    grep -qx "ComPortFile = /dev/mmd_bidcos" /etc/config/rfd.conf
+    test -f /etc/config/keys
+    test -f /etc/config/ids
+' <"$(dirname "$0")/dual-clients.pl"

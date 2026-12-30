@@ -115,3 +115,84 @@ On hosts where installing `pivccu-modules-dkms` is not possible (for example Syn
   ```sh
   BMCOND_ARGS="-E 192.0.2.50 --start-app" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
   ```
+
+### Experimental dual radio with bmcond
+
+This mode requires the feature image, bmcond 2026.12.2 with the bundled
+[Unix socket patch](../dockerfiles/openccu-lite/patches/bmcond-unix.patch),
+and a module running `DualCoPro_App`. It serves BidCoS-RF and HmIP-RF
+together. Stop any previous owner of the module first. Keep the existing
+`/usr/local` data, including rfd's keys, address and device files. Back it
+up before switching. LAN-gateway responder mode (`HMLGW`) is incompatible.
+
+#### Docker Compose
+
+From the checkout, set the normal data directory and UID/GID in `.env`,
+then build the feature image. This example uses HB-RF-ETH. Replace the
+address with your adapter's address.
+
+```sh
+export OPENCCU_IMAGE=localhost/openccu-lite:bmcond-dual
+docker build -t "$OPENCCU_IMAGE" -f dockerfiles/openccu-lite/Dockerfile .
+export BMCOND_ARGS="-E 192.0.2.50"
+docker compose -f docker-compose.yml -f compose.bmcond-dual.example.yml up -d
+```
+
+Use the dual override alone with the base file. For private RPC networking
+append `-f compose.lan.yml` before `up`. For GPIO or USB add a local override
+after the dual file. Only the `bmcond` service needs the physical device.
+For Pi 5 GPIO use `BMCOND_ARGS="-t /dev/ttyAMA0"` and the following mapping.
+
+```yaml
+services:
+  bmcond:
+    devices: ["/dev/ttyAMA0:/dev/ttyAMA0"]
+```
+
+For HB-RF-USB use `BMCOND_ARGS="-U 0403:6f70"` and the following mapping
+instead. Restrict host device access with udev and the radio group.
+
+```yaml
+services:
+  bmcond:
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules: ["c 189:* rw"]
+```
+
+#### Podman Quadlet
+
+Use the same feature image for all core units. If building locally, build
+with Podman as the stack owner and override `Image=` in those units.
+Install [openccu-bmcond.container](../quadlet/optional/openccu-bmcond.container)
+alongside the standard units. Set its `BMCOND_ARGS` and, for local adapters,
+add `AddDevice=/dev/ttyAMA0` or `Volume=/dev/bus/usb:/dev/bus/usb` as appropriate.
+Install the three dual examples from [drop-ins](../quadlet/drop-ins/) under
+`~/.config/containers/systemd` as follows.
+
+| Source | Destination |
+| --- | --- |
+| `openccu-radio-init-dual.conf.example` | `openccu-radio-init.container.d/dual.conf` |
+| `openccu-rfd-dual.conf.example` | `openccu-rfd.container.d/dual.conf` |
+| `openccu-hmipserver-dual.conf.example` | `openccu-hmipserver.container.d/dual.conf` |
+
+Remove any HmIP-only bmcond drop-in first. Run `systemctl --user daemon-reload`
+and restart `openccu.service`.
+
+#### Readiness and recovery
+
+The backend starts the application itself. Supply transport options only,
+without `--start-app`, `--raw-uart`, `--bidcos` or `--hmip`. The control API
+is disabled. The backend publishes two owner-only stream sockets under
+`/var/bmcond` once the module supports both protocols. Each client uses a
+private PTY under `/tmp/radio`. No client shares the backend's devpts mount.
+The upstream external-plan flag `multimacd_uds` remains set for the UI and
+runtime configuration. The actual `multimacd` service stays disabled.
+
+A radio reset leaves the client connections in place. If bmcond exits,
+socket EOF terminates both client sessions. Their supervisors exit with
+failure so the container manager can start fresh clients and restore rfd
+settings. Check both radio interfaces and a real command on each protocol
+after a restart. Socket readiness alone cannot demonstrate radio delivery.
+To roll back, stop the stack, remove the dual override or optional unit and
+its drop-ins, restore the previous radio configuration and start the stack.

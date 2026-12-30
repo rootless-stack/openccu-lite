@@ -1,0 +1,3 @@
+[Container]
+AddDevice=
+Environment=BMCOND_DUAL=1

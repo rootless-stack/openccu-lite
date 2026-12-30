@@ -35,3 +35,4 @@ check_compose() {
 }
 check_compose
 check_compose -f compose.bmcond.example.yml
+check_compose -f compose.bmcond-dual.example.yml

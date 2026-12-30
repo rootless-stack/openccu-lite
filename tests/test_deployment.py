@@ -18,7 +18,7 @@ LAN_MEMBERS = {"occulited", "hmipserver", "rfd", "hs485d"}
 def compose(bmcond, lan):
     cmd = ["docker", "compose", "--env-file", "/dev/null", "-f", "docker-compose.yml"]
     if bmcond:
-        cmd.extend(["-f", "compose.bmcond.example.yml"])
+        cmd.extend(["-f", f"compose.{bmcond}.example.yml"])
     else:
         cmd.extend(["--profile", "langw"])
     if lan:
@@ -38,7 +38,11 @@ def units(bmcond, lan):
             dest.mkdir(exist_ok=True)
             shutil.copy(QUADLET / source, dest / Path(source).name.removesuffix(".example"))
 
-        if bmcond:
+        if bmcond == "bmcond-dual":
+            shutil.copy(QUADLET / "optional/openccu-bmcond.container", root)
+            for service in ("radio-init", "rfd", "hmipserver"):
+                drop_in(service, f"drop-ins/openccu-{service}-dual.conf.example")
+        elif bmcond:
             for service in ("radio-init", "rfd"):
                 drop_in(service, "drop-ins/openccu-radio-init-radioless.conf.example")
             drop_in("hmipserver", "drop-ins/openccu-hmipserver-bmcond.conf.example")
@@ -89,7 +93,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(values(anchor, "RemainAfterExit"), ["yes"])
 
     def test_services(self):
-        for bmcond in (False, True):
+        for bmcond in (None, "bmcond", "bmcond-dual"):
             for lan in (False, True):
                 config = compose(bmcond, lan)
                 services = config["services"]
@@ -108,7 +112,9 @@ class Deployment(unittest.TestCase):
                             conditions = [f"%t/openccu-lite/run/radio/{name}.enabled"]
                             if name == "hmipserver":
                                 conditions = (
-                                    [] if bmcond else [*conditions, "!%t/openccu-lite/run/radio/hmipserver.fatal"]
+                                    []
+                                    if bmcond == "bmcond"
+                                    else [*conditions, "!%t/openccu-lite/run/radio/hmipserver.fatal"]
                                 )
                             self.assertCountEqual(values(unit, "ConditionPathExists"), conditions)
                         if name not in omitted:
@@ -162,7 +168,14 @@ class Deployment(unittest.TestCase):
             for limit in ("nofile", "rtprio"):
                 value = int(values(unit, "Limit" + limit.upper())[-1])
                 self.assertEqual(service["ulimits"][limit], {"soft": value, "hard": value})
-        if bmcond and name == "hmipserver":
+        if bmcond == "bmcond-dual" and name in {"radio-init", "hmipserver", "rfd"}:
+            self.assertIn("BMCOND_DUAL=1", options("--env"))
+            self.assertEqual(service["environment"]["BMCOND_DUAL"], "1")
+            self.assertNotIn("BMCOND_ARGS", service["environment"])
+            self.assertFalse(options("--device"))
+        if name == "bmcond":
+            self.assertIn("BMCOND_ARGS=" + service["environment"]["BMCOND_ARGS"], options("--env"))
+        if bmcond == "bmcond" and name == "hmipserver":
             self.assertIn("BMCOND_ARGS=" + service["environment"]["BMCOND_ARGS"], options("--env"))
             self.assertEqual(service["environment"]["BMCOND_API_BIND"], "127.0.0.1")
 
@@ -194,6 +207,9 @@ class Deployment(unittest.TestCase):
         self.assertEqual(deps.keys(), ordered)
         for dep in ordered:
             self.assertTrue(deps[dep]["required"])
+        if bmcond == "bmcond-dual" and name in {"rfd", "hmipserver"}:
+            self.assertEqual(deps["bmcond"]["condition"], "service_healthy")
+            self.assertIn("openccu-bmcond.service", values(unit, "PartOf"))
         if "multimacd" in ordered:
             self.assertEqual(deps["multimacd"]["condition"], "service_started")
         self.assertEqual(values(unit, "Restart"), ["always" if name == "occulited" else "on-failure"])
@@ -201,7 +217,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(options("--health-on-failure"), ["kill"])
         probe = json.loads(options("--health-cmd")[0])
         self.assertEqual(json.loads(options("--health-startup-cmd")[0]), probe)
-        if name == "occulited":
+        if name == "occulited" or (bmcond == "bmcond-dual" and name in {"rfd", "hmipserver", "bmcond"}):
             self.assertEqual(health, ["CMD", *probe])
         else:
             # Compose also treats an intentionally dormant service as healthy.

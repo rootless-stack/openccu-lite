@@ -8,10 +8,29 @@
 # at build time so eQ-3 HMSL 2.0 binaries stay out of the repository.
 # Version ARG pins and submodule commits are verified by tests/check-pins.sh.
 
-ARG OCCULITED_VERSION=dabed7c19f974e782ccd3ceeb2732d5f0d426117
+ARG OCCULITED_VERSION=1548e170945401862f3751a2263b84811fa51f9c
 ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
+
+# Rebuild the embedded SPA so its asset hashes and service worker match the UDS UI.
+FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS occulited-ui
+
+# hadolint ignore=DL3018
+RUN addgroup -g 1001 build && \
+    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
+    apk add --no-cache ca-certificates patch && \
+    install -d -o build -g build /src /tmp/npm-cache
+
+COPY --chown=build:build vendor/occulited /src
+COPY dockerfiles/openccu-lite/patches/occulited-ui-uds.patch /tmp/occulited-ui-uds.patch
+USER build
+WORKDIR /src
+RUN patch -p1 < /tmp/occulited-ui-uds.patch
+WORKDIR /src/ui
+RUN npm_config_cache=/tmp/npm-cache npm ci --no-audit --no-fund && \
+    npm run build && \
+    rm -rf node_modules
 
 FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS occulited-builder
 
@@ -20,14 +39,17 @@ ARG OCCULITED_VERSION
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache ca-certificates && \
+    apk add --no-cache ca-certificates patch && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
-COPY --chown=build:build vendor/occulited /src
+COPY --from=occulited-ui --chown=build:build /src /src
 
+COPY --chown=build:build dockerfiles/openccu-lite/patches/occulited-uds.patch /tmp/occulited-uds.patch
 USER build
 WORKDIR /src
-RUN CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go \
+RUN patch -p1 < /tmp/occulited-uds.patch
+RUN export CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go && \
+    go test -run '^(TestExternal|TestBMCondDual)' ./internal/radio && \
     go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
       -o /out/occulited ./cmd/occulited && \
@@ -59,6 +81,8 @@ RUN apt-get update && \
     install -d -o build -g build /src /out /out/bin /out/lib /out/overlay /out/licenses
 
 COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
+COPY --chown=build:build dockerfiles/openccu-lite/uds-pty-bridge.c /src/uds-pty-bridge.c
+COPY --chown=build:build dockerfiles/openccu-lite/patches/bmcond-unix.patch /src/patches/bmcond-unix.patch
 COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
 COPY --chown=build:build vendor/pivccu /src/pivccu
 COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
@@ -68,9 +92,11 @@ COPY --chown=build:build vendor/openccu-lite /src/openccu-lite
 USER build
 WORKDIR /src
 
-# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect)
+# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
+#    uds-pty-bridge (AF_UNIX <-> PTY bridge for bmcond direct ports),
 #    and tclrega.so (clean-room session check shim for Tcl addons)
 RUN gcc -O2 -fPIC -shared -Wall -Werror -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
+    gcc -O2 -Wall -Wextra -Werror -o /out/bin/uds-pty-bridge /src/uds-pty-bridge.c -lutil && \
     gcc -O2 -fPIC -shared -Wall -Wextra -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
 
 # 2. detect_radio_module (from vendor/pivccu)
@@ -83,8 +109,11 @@ RUN make -C /src/hmcfgusb CC=gcc \
       CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" flash-hmcfgusb && \
     install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
 
-# 3b. bmcond (optional driverless userspace HmIP transport, from vendor/bmcond)
-RUN make -C /src/bmcond concentrator && \
+# 3b. bmcond (optional driverless radio transport, from vendor/bmcond)
+RUN git -C /src/bmcond apply /src/patches/bmcond-unix.patch && \
+    make -C /src/bmcond concentrator && \
+    gcc -D_GNU_SOURCE -Wall -Wextra -Werror -I/src/bmcond /src/bmcond/tools/test_unix_port.c /src/bmcond/port.c -lutil -o /tmp/test-port && \
+    timeout 10 /tmp/test-port && \
     install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator
 
 # 4. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw
@@ -205,6 +234,7 @@ COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
 COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
+COPY --from=native-builder /out/bin/uds-pty-bridge /usr/bin/uds-pty-bridge
 COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
 
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
@@ -227,7 +257,8 @@ COPY --from=native-builder /out/overlay/bin/ /bin/
 
 COPY dockerfiles/openccu-lite/HMServer.conf /etc/HMServer.conf
 COPY dockerfiles/openccu-lite/reboot-shim.sh /sbin/reboot
-COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh /usr/libexec/openccu-lite/compose-start.sh
+COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh dockerfiles/openccu-lite/run-bmcond.sh /usr/libexec/openccu-lite/
+COPY --chmod=0755 dockerfiles/openccu-lite/radio-*.sh /usr/libexec/openccu-lite/
 COPY dockerfiles/openccu-lite/run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
 COPY dockerfiles/openccu-lite/run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
 COPY dockerfiles/openccu-lite/run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh
@@ -237,12 +268,13 @@ COPY dockerfiles/openccu-lite/run-hmlangw.sh /usr/libexec/openccu-lite/run-hmlan
 COPY dockerfiles/openccu-lite/run-occulited.sh /usr/libexec/openccu-lite/run-occulited.sh
 
 RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
-    mkdir -p /usr/lib/tcl8.6 && \
+    mkdir -p /usr/lib/tcl8.6 /boot && \
+    ln -s /VERSION /boot/VERSION && \
     ln -snf /usr/lib/tcltk/homematic /usr/lib/tcl8.6/homematic && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
     ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \
     ldconfig && \
-    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /sbin/reboot \
+    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /usr/bin/uds-pty-bridge /sbin/reboot \
       /bin/detect_radio_module /bin/hmlangw \
       /bin/multimacd /bin/rfd /bin/hs485d /bin/hs485dLoader \
       /bin/eq3configcmd /bin/crypttool /bin/SetInterfaceClock \

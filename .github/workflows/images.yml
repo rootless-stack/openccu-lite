@@ -8,6 +8,8 @@ on:
       - vendor/**
       - .gitmodules
       - tests/validate.sh
+      - tests/uds-bridge.pl
+      - tests/dual-clients.pl
       - .github/workflows/images.yml
   pull_request:
     paths:
@@ -15,6 +17,8 @@ on:
       - vendor/**
       - .gitmodules
       - tests/validate.sh
+      - tests/uds-bridge.pl
+      - tests/dual-clients.pl
       - .github/workflows/images.yml
   # Nightly cold rebuild: picks up Debian/Alpine security fixes. Promote
   # publishes only when the image content changed.
@@ -103,7 +107,7 @@ jobs:
                 case "$f" in
                   .github/workflows/images.yml|tests/validate.sh|.gitmodules)
                     lite=true; loom=true; logic=true ;;
-                  dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
+                  tests/uds-bridge.pl|tests/dual-clients.pl|dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
                     lite=true ;;
                   dockerfiles/openccu-loom/*|vendor/openccu-loom|vendor/openccu-loom/*)
                     loom=true ;;

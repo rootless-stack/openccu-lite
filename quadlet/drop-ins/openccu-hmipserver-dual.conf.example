@@ -1,0 +1,9 @@
+[Unit]
+After=openccu-bmcond.service
+PartOf=openccu-bmcond.service
+
+[Container]
+AddDevice=
+Environment=BMCOND_DUAL=1
+HealthCmd=["/usr/libexec/openccu-lite/radio-health.sh", "hmipserver"]
+HealthStartupCmd=["/usr/libexec/openccu-lite/radio-health.sh", "hmipserver"]

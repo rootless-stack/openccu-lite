@@ -83,6 +83,12 @@ systemctl restart "user@$(id -u openccu-svc).service" || true
 
 ---
 
+### Experimental driverless BidCoS and HmIP
+
+The [dual-radio setup](docs/radio-modules.md#experimental-dual-radio-with-bmcond)
+uses one dedicated bmcond container and separate rfd and HMIPServer containers.
+It requires a build of this branch. The HmIP-only option below remains available.
+
 ### Driverless HmIP Mode via `bmcond` (No Host DKMS — Experimental)
 
 If you only use **Homematic IP** (`HmIP-RF` + `VirtualDevices`) and want a zero-DKMS host (for example NAS appliances like Synology/TrueNAS, immutable Linux, managed Docker hosts, or a stock Raspberry Pi kernel without `pivccu-modules-dkms`), the `openccu-lite` image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) so `HMIPServer` can open the radio PTY directly without `multimacd` or `eq3_char_loop` ([upstream details](https://github.com/tostmann/bmcond#hmipserver-without-multimacd)). *(While `bmcond` itself can also feed `multimacd` for classic BidCoS-RF, `multimacd` still requires the host `eq3_char_loop` kernel module, so the zero-DKMS mode wired here is HmIP-only.)*
