@@ -19,13 +19,13 @@ services:
   rfd:
     depends_on: !override
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
     devices: !reset []
 
   hmipserver:
     depends_on: !override
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
     devices: !reset []
     # For HmIP-RFUSB / HB-RF-USB(-2) over libusb, bind-mount /dev/bus/usb with
     # a device cgroup rule so USB re-enumeration (replug/port reset) works:

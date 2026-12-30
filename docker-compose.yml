@@ -4,12 +4,12 @@
 # to match your unprivileged openccu-svc host user, and run:
 #   docker compose up -d
 #
-# Daemons disabled by the detected radio plan exit 0 cleanly and stay stopped
-# under `restart: on-failure`. See docs/radio-modules.md for USB/HB-RF/radioless
-# device overrides (compose.override.yml).
+# See docs/radio-modules.md for USB/HB-RF/radioless device overrides.
 
 x-common: &common
   image: "${OPENCCU_IMAGE:-ghcr.io/rootless-stack/openccu-lite:3}"
+  restart: unless-stopped
+  entrypoint: ["/usr/libexec/openccu-lite/compose-start.sh"]
   user: "${OPENCCU_UID:-1000}:${OPENCCU_GID:-1000}"
   group_add:
     - "${OPENCCU_RADIO_GID:-1000}"
@@ -41,7 +41,6 @@ services:
     <<: *common
     container_name: openccu-radio-init
     network_mode: host
-    restart: "no"
     devices:
       - "${OPENCCU_RAW_UART:-/dev/raw-uart}:${OPENCCU_RAW_UART:-/dev/raw-uart}"
     volumes:
@@ -51,15 +50,19 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
     command: ["/usr/libexec/openccu-lite/run-radio-init.sh"]
+    healthcheck:
+      test: ["CMD", "test", "-e", "/run/occulite/compose-ready"]
+      interval: 2s
+      timeout: 2s
+      start_period: 120s
 
   multimacd:
     <<: *common
     container_name: openccu-multimacd
     network_mode: none
-    restart: on-failure
     depends_on:
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
     devices:
       - "${OPENCCU_RAW_UART:-/dev/raw-uart}:${OPENCCU_RAW_UART:-/dev/raw-uart}"
       - /dev/eq3loop:/dev/eq3loop
@@ -78,7 +81,7 @@ services:
         hard: 99
     command: ["/usr/libexec/openccu-lite/run-multimacd.sh"]
     healthcheck:
-      test: ["CMD", "grep", "-q", "multimacd", "/proc/1/cmdline"]
+      test: ["CMD-SHELL", "test -e /tmp/disabled || pgrep -x multimacd"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -88,10 +91,9 @@ services:
     <<: *common
     container_name: openccu-rfd
     network_mode: host
-    restart: on-failure
     depends_on:
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
       multimacd:
         condition: service_started
     devices:
@@ -105,7 +107,7 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
     command: ["/usr/libexec/openccu-lite/run-rfd.sh"]
     healthcheck:
-      test: ["CMD", "grep", "-q", "rfd", "/proc/1/cmdline"]
+      test: ["CMD-SHELL", "test -e /tmp/disabled || pgrep -x rfd"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -115,10 +117,9 @@ services:
     <<: *common
     container_name: openccu-hmipserver
     network_mode: host
-    restart: on-failure
     depends_on:
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
       multimacd:
         condition: service_started
     devices:
@@ -132,7 +133,7 @@ services:
       - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m
     command: ["/usr/libexec/openccu-lite/run-hmipserver.sh"]
     healthcheck:
-      test: ["CMD", "test", "-e", "/var/status/HMServerStarted"]
+      test: ["CMD-SHELL", "test -e /tmp/disabled || (test ! -e /tmp/hmipserver-fatal && test -e /var/status/HMServerStarted)"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -142,10 +143,9 @@ services:
     <<: *common
     container_name: openccu-hs485d
     network_mode: host
-    restart: on-failure
     depends_on:
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
     volumes:
       - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
       - <<: *run
@@ -156,7 +156,7 @@ services:
       - /run/hs485d:rw,noexec,nosuid,nodev,mode=0750,size=8m
     command: ["/usr/libexec/openccu-lite/run-hs485d.sh"]
     healthcheck:
-      test: ["CMD", "pgrep", "-x", "hs485d"]
+      test: ["CMD-SHELL", "test -e /tmp/disabled || pgrep -x hs485d"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -167,10 +167,9 @@ services:
     profiles: ["langw"]
     container_name: openccu-hmlangw
     network_mode: host
-    restart: on-failure
     depends_on:
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
       multimacd:
         condition: service_started
     devices:
@@ -183,7 +182,7 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=8m
     command: ["/usr/libexec/openccu-lite/run-hmlangw.sh"]
     healthcheck:
-      test: ["CMD", "grep", "-q", "hmlangw", "/proc/1/cmdline"]
+      test: ["CMD-SHELL", "test -e /tmp/disabled || pgrep -x hmlangw"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -193,10 +192,9 @@ services:
     <<: *common
     container_name: openccu-occulited
     network_mode: host
-    restart: always
     depends_on:
       radio-init:
-        condition: service_completed_successfully
+        condition: service_healthy
     environment:
       TZ: "${TZ:-Europe/Berlin}"
       OCCULITED_LISTEN: "${OCCULITED_LISTEN:-127.0.0.1:8183}"

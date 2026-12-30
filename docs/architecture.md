@@ -8,7 +8,7 @@ Unlike traditional CCU containers that boot a full OS init (`/sbin/init`) inside
 
 | Container | Network | Memory Cap | Role |
 | --- | --- | --- | --- |
-| `openccu-radio-init` | `host` | `128M` | Startup oneshot: applies staged `.sbk` restores/imports or factory resets, then runs `occulited radio run` to probe hardware and render daemon configs |
+| `openccu-radio-init` | `host` | `128M` | Applies staged `.sbk` restores/imports or factory resets, then runs `occulited radio run` to probe hardware and render daemon configs |
 | `openccu-multimacd` | `none` | `128M` | UART multiplexer bridging one physical `/dev/raw-uart*` via `/dev/eq3loop` into `/dev/mmd_hmip` and `/dev/mmd_bidcos` |
 | `openccu-rfd` | `host` | `128M` | Classic Homematic (`BidCoS-RF`) interface daemon (`127.0.0.1:32001`) |
 | `openccu-hmipserver` | `host` | `768M` | Java server running `HMIPServer.jar` (`HmIP-RF`, `HmIP-Wired`, `VirtualDevices` on `127.0.0.1:32010` & `39292`) or `HMServer.jar` (`VirtualDevices` only when `HmIP=none`) |
@@ -30,14 +30,14 @@ These units are opt-in and not copied by default — see [docs/home-assistant.md
 
 ## Dynamic Startup & Hardware Planning
 
-1. On stack start (`openccu.service` or `docker compose up`), `openccu-radio-init` runs first.
+1. On stack start, `openccu-radio-init` prepares the shared runtime directories. Quadlet runs it as a one-shot service. Compose keeps it running to hold both tmpfs mounts open.
 2. It executes `occulited radio run`, which probes connected `/dev/raw-uart*` nodes and USB adapters (`1b1f:c00f`), reads user selections from `hmip_user.conf`, `rfd.conf`, `hs485d.conf`, and `/usr/local/HMLGW`, and writes:
    - `/run/occulite/radio/plan.json` and `modules.json`
    - `/run/occulite/radio/<daemon>.env` and `<daemon>.enabled` activation markers
    - `/var/hm_mode`, `/var/etc/{multimacd,rfd,crRFD,HMServer,hs485d}.conf`, `/var/etc/log4j2.xml`, and `/usr/local/etc/config/InterfacesList.xml`
 3. Only the daemons marked `.enabled` actually run:
    - **Podman Quadlets:** `ConditionPathExists=%t/openccu-lite/run/radio/<daemon>.enabled` skips unused units cleanly (`inactive (dead)`).
-   - **Docker Compose:** each wrapper exits `0` when its `.enabled` marker is absent, staying stopped under `restart: on-failure`.
+   - **Docker Compose:** `radio-init` publishes `/run/occulite/compose-ready` after the planner succeeds. Compose waits for its health check. Every consumer also waits for this marker because Docker can restore containers in any order under `restart: unless-stopped`. Disabled services idle with a healthy status. A fatal HmIP marker blocks startup without a restart loop. Direct bmcond mode starts HMIPServer independently of kernel device detection.
 
 ---
 

@@ -146,6 +146,11 @@ docker compose up -d
 docker compose ps
 ```
 
+Update the image and Compose files together. The image provides the Compose startup script.
+`radio-init` stays running to retain the shared tmpfs volumes. Disabled daemons appear as
+healthy idle containers. After changing radio settings, run `docker compose down && docker compose up -d`
+to regenerate the plan before starting the daemons.
+
 ---
 
 ### Step 3 — Put a Reverse Proxy in Front & Log In

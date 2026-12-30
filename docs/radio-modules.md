@@ -97,7 +97,7 @@ If the host has no `/dev/raw-uart` or `/dev/eq3loop` device:
 
 1. Clear `AddDevice=` in drop-ins for `openccu-radio-init`, `openccu-rfd`, and `openccu-hmipserver` (or remove the `devices:` entries in `compose.override.yml`).
 2. To run `VirtualDevices` alone (`HMServer.jar` without an HmIP module), set `occulite.hmip.adapter=none` in `data/etc/config/crRFD/hmip_user.conf` (or via **System → Interfaces → Connections**).
-3. Configure `HM-LGW-O-TW-W-EU` and `HMW-LGW-O-DR-GS-EU` under **System → Interfaces → LAN devices** in the Web UI, then restart the stack (`systemctl --user restart openccu.service` or `docker compose restart`) so `rfd` and `hs485d` pick up the new gateways.
+3. Configure `HM-LGW-O-TW-W-EU` and `HMW-LGW-O-DR-GS-EU` under **System → Interfaces → LAN devices** in the Web UI, then restart the stack (`systemctl --user restart openccu.service` or `docker compose down && docker compose up -d`) so `rfd` and `hs485d` pick up the new gateways.
 
 ### BidCoS LAN-Gateway Mode (`/usr/local/HMLGW`)
 

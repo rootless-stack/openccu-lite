@@ -39,7 +39,7 @@ occulited requires loopback. Keep the default OCCULITED_LISTEN. Do not attach
 other services to the Compose bridge. The relay accepts connections from
 that bridge and occulited sees the relay as a loopback peer.
 
-Caddy, Loom and hmlangw retain host networking. The radio-init oneshot also
+Caddy, Loom and hmlangw retain host networking. The radio-init container also
 retains host networking to read the board MAC used for radio identity.
 Internal RPC, callbacks and the bmcond administration API remain private.
 

@@ -69,6 +69,7 @@ run_check "$ref" sh -eu -c '
     done
 
     for wrapper in \
+        compose-start.sh \
         run-radio-init.sh \
         run-multimacd.sh \
         run-rfd.sh \
