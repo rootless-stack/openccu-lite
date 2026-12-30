@@ -1,0 +1,74 @@
+# Experimental direct BidCoS + HmIP. Use instead of compose.bmcond.example.yml.
+# Set BMCOND_ARGS on the backend only. For GPIO add devices: [/dev/ttyAMA0].
+services:
+  radio-init:
+    depends_on:
+      bmcond:
+        condition: service_healthy
+    devices: !reset []
+    environment:
+      BMCOND_DUAL: "1"
+
+  multimacd:
+    profiles: ["disabled"]
+
+  bmcond:
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: "127.0.0.1:${OPENCCU_LOG_PORT:-24224}"
+        fluentd-async: "true"
+        fluentd-buffer-limit: "256"
+        fluentd-sub-second-precision: "true"
+        labels: com.docker.compose.service
+        mode: non-blocking
+        max-buffer-size: 256k
+    image: "${OPENCCU_IMAGE:-ghcr.io/rootless-stack/openccu-lite:3}"
+    container_name: openccu-bmcond
+    user: "${OPENCCU_UID:-1000}:${OPENCCU_GID:-1000}"
+    group_add: ["${OPENCCU_RADIO_GID:-1000}"]
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["/usr/libexec/openccu-lite/compose-start.sh"]
+    command: ["/usr/libexec/openccu-lite/run-bmcond.sh"]
+    environment:
+      BMCOND_ARGS: "${BMCOND_ARGS:--E 192.0.2.50}"
+    volumes:
+      - type: volume
+        source: openccu-var
+        target: /var
+        volume: {nocopy: true}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+    healthcheck:
+      test: ["CMD", "/usr/libexec/openccu-lite/radio-health.sh", "bmcond"]
+      interval: 3s
+      timeout: 2s
+      start_period: 90s
+
+  rfd:
+    depends_on: !override
+      radio-init:
+        condition: service_healthy
+      bmcond:
+        condition: service_healthy
+    devices: !reset []
+    environment:
+      BMCOND_DUAL: "1"
+    healthcheck:
+      test: ["CMD", "/usr/libexec/openccu-lite/radio-health.sh", "rfd"]
+
+  hmipserver:
+    depends_on: !override
+      radio-init:
+        condition: service_healthy
+      bmcond:
+        condition: service_healthy
+    devices: !reset []
+    environment:
+      BMCOND_DUAL: "1"
+    healthcheck:
+      test: ["CMD", "/usr/libexec/openccu-lite/radio-health.sh", "hmipserver"]

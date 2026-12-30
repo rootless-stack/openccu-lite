@@ -1,0 +1,7 @@
+[Unit]
+Wants=openccu-bmcond.service
+After=openccu-bmcond.service
+
+[Container]
+AddDevice=
+Environment=BMCOND_DUAL=1

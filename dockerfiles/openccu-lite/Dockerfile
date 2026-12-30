@@ -363,7 +363,8 @@ COPY --from=openccu-base-builder /out/overlay/bin/ /bin/
 
 COPY dockerfiles/openccu-lite/HMServer.conf /etc/HMServer.conf
 COPY dockerfiles/openccu-lite/reboot-shim.sh /sbin/reboot
-COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh /usr/libexec/openccu-lite/
+COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh dockerfiles/openccu-lite/run-bmcond.sh /usr/libexec/openccu-lite/
+COPY --chmod=0755 dockerfiles/openccu-lite/radio-*.sh /usr/libexec/openccu-lite/
 COPY dockerfiles/openccu-lite/run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
 COPY dockerfiles/openccu-lite/run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
 COPY dockerfiles/openccu-lite/run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh

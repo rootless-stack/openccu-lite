@@ -6,6 +6,20 @@
 #    render /var/etc/*.conf + InterfacesList.xml, and write <daemon>.{env,enabled}.
 set -eu
 
+# shellcheck source=/dev/null
+. /usr/libexec/openccu-lite/radio-helper.sh
+
+rm -f /run/occulite/radio/bmcond.enabled
+# BMCOND_DUAL coordinates the containers. Only the planner needs RADIO_BACKEND.
+if [ -n "$BMCOND_DUAL" ]; then
+  # This is private to the planner. Never reuse an earlier module's identity.
+  export RADIO_BACKEND=external
+  export RADIO_EXTERNAL_IDENTITY_FILE="$RADIO_RUN_DIR/identity.json"
+  /usr/bin/bmcond-probe >"$RADIO_EXTERNAL_IDENTITY_FILE"
+else
+  export RADIO_BACKEND=auto
+fi
+
 mkdir -p \
   /usr/local/etc/config \
   /usr/local/etc/occulite \
@@ -45,4 +59,7 @@ if [ ! -f /var/hm_mode ]; then
   printf "HM_HOST='oci'\nHM_MODE='NORMAL'\n" >/var/hm_mode
 fi
 
-exec /usr/bin/occulited radio run
+/usr/bin/occulited radio run
+if [ -n "$BMCOND_DUAL" ]; then
+  touch /run/occulite/radio/bmcond.enabled
+fi

@@ -1,0 +1,53 @@
+[Unit]
+Description=openccu-lite: direct BidCoS and HmIP radio
+PartOf=openccu.service
+Before=openccu.service
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-lite:3
+ContainerName=openccu-bmcond
+LogDriver=k8s-file
+LogOpt=path=%t/openccu-lite/logs/%N.log
+LogOpt=max-size=256kb
+AutoUpdate=registry
+Network=host
+User=1000
+Group=1000
+UserNS=keep-id:uid=1000,gid=1000
+GroupAdd=keep-groups
+Annotation=run.oci.keep_original_groups=1
+DropCapability=ALL
+NoNewPrivileges=true
+ReadOnly=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+Environment="BMCOND_ARGS=-E 192.0.2.50"
+Volume=%t/openccu-lite/var:/var:z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=16m
+Exec=/usr/libexec/openccu-lite/run-bmcond.sh
+HealthCmd=["/usr/libexec/openccu-lite/radio-health.sh", "bmcond"]
+HealthStartupCmd=["/usr/libexec/openccu-lite/radio-health.sh", "bmcond"]
+HealthStartupInterval=3s
+HealthStartupSuccess=1
+HealthStartupRetries=0
+HealthStartupTimeout=2s
+HealthInterval=15s
+HealthTimeout=2s
+HealthRetries=3
+HealthStartPeriod=90s
+Notify=healthy
+HealthOnFailure=kill
+StopTimeout=15
+
+[Service]
+ExecStartPre=/usr/bin/install -d -m 0700 %t/openccu-lite/logs
+ExecStartPre=/usr/bin/mkdir -p %t/openccu-lite/var
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=120
+TimeoutStopSec=30
+MemoryMax=128M
+
+[Install]
+WantedBy=openccu.service

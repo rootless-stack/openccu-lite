@@ -10,6 +10,8 @@ idle() {
 
 # Leave explicit "docker compose run SERVICE COMMAND" invocations alone.
 case "$1" in
+  # The planner needs both bmcond ports before it can publish compose-ready.
+  /usr/libexec/openccu-lite/run-bmcond.sh) exec "$@" ;;
   /usr/libexec/openccu-lite/run-*.sh) ;;
   *) exec "$@" ;;
 esac

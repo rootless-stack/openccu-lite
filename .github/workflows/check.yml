@@ -10,6 +10,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
+      - compose.bmcond-dual.example.yml
       - compose.host.yml
       - dockerfiles/**
       - src/uds-pty-bridge/**
@@ -25,6 +26,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
+      - compose.bmcond-dual.example.yml
       - compose.host.yml
       - dockerfiles/**
       - src/uds-pty-bridge/**
