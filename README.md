@@ -7,10 +7,10 @@
 
 Rootless, multi-architecture (`linux/amd64`, `linux/arm64`, `linux/arm/v7`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — a lean Homematic & Homematic IP central unit without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged` container.
 
-- **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy, Loom & Logic](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml) ([driverless `bmcond` override](compose.bmcond.example.yml))
+- **Deployment files:** [Podman Quadlets](quadlet/) ([optional Caddy, Loom, Logic & `bmcond`](quadlet/optional/), [openccu.service](systemd/openccu.service)) · [Docker Compose](docker-compose.yml) ([driverless dual-radio](compose.bmcond-dual.example.yml), [driverless HmIP-only](compose.bmcond.example.yml))
 - [Experimental private LAN pod](docs/lan-pod.md) for Quadlet and Compose, including compatibility limits and rollback.
 - **Supported protocols:** Homematic IP (`HmIP-RF`), Homematic IP Wired (`HmIPW-DRAP`), classic Homematic (`BidCoS-RF`), classic Homematic Wired (`HMW-LGW`), and heating groups (`VirtualDevices`)
-- **Driverless HmIP option (experimental):** Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) so HmIP-only setups (`HB-RF-ETH`, `HmIP-RFUSB`, `HB-RF-USB(-2)`, or local UART such as `/dev/ttyAMA0`) can run **without installing any host DKMS kernel modules** — see [Driverless HmIP Mode](#driverless-hmip-mode-via-bmcond-no-host-dkms--experimental) below.
+- **Driverless mode via `bmcond` (no host DKMS — experimental, tested):** Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) and a Go PTY bridge so **both dual-radio (`BidCoS-RF` + `HmIP-RF`) and HmIP-only** setups (`HB-RF-ETH`, `HB-RF-USB(-2)`, `HmIP-RFUSB`, or local UART such as `/dev/ttyAMA0`) run **without installing any host DKMS kernel modules** — see [Driverless Mode via `bmcond`](#driverless-mode-via-bmcond-no-host-dkms--experimental-tested) below.
 
 ### Container Images Built in This Repository
 
@@ -30,8 +30,8 @@ All three images are built from source in this repository and signed with Sigsto
 
 Pick how the container talks to your radio hardware:
 
-- **Standard (BidCoS-RF + HmIP-RF):** Uses the [piVCCU](https://github.com/alexreinert/piVCCU) kernel drivers (`pivccu-modules-dkms`, Step 1a below). Required if you use classic `BidCoS-RF` alongside `HmIP-RF` on one module.
-- **Driverless HmIP-only via `bmcond` (no host DKMS — experimental):** Skip Step 1a completely and jump to [Driverless HmIP Mode](#driverless-hmip-mode-via-bmcond-no-host-dkms--experimental) if you only need Homematic IP (`HB-RF-ETH`, `HmIP-RFUSB`, `HB-RF-USB(-2)`, or a local UART like `/dev/ttyAMA0`).
+- **Driverless via `bmcond` (no host DKMS — experimental, tested):** Recommended if you want a clean host without out-of-tree kernel modules (stock Linux kernels, Raspberry Pi 5, immutable Linux, NAS appliances like Synology/TrueNAS, or managed Docker hosts). Supports **both dual-radio (`BidCoS-RF` + `HmIP-RF` on `DualCoPro_App` modules)** and **HmIP-only** setups over `HB-RF-ETH`, `HB-RF-USB(-2)`, `HmIP-RFUSB`, or local UART (`/dev/ttyAMA0`). Skip Step 1a and jump to [Driverless Mode via `bmcond`](#driverless-mode-via-bmcond-no-host-dkms--experimental-tested) below.
+- **Standard (`piVCCU` kernel drivers):** Uses [piVCCU](https://github.com/alexreinert/piVCCU) (`pivccu-modules-dkms`, Step 1a below). Mature kernel-driver path; required for `hmlangw` LAN-gateway responder mode or modules without `DualCoPro_App`.
 - **LAN gateways / `HM-CFG-USB-2` only:** Skip Step 1a and see [docs/radio-modules.md](docs/radio-modules.md).
 
 #### 1a. Install `piVCCU` kernel drivers (Debian / Ubuntu / Raspberry Pi OS)
@@ -83,24 +83,41 @@ systemctl restart "user@$(id -u openccu-svc).service" || true
 
 ---
 
-### Experimental driverless BidCoS and HmIP
+### Driverless Mode via `bmcond` (No Host DKMS — Experimental, Tested)
 
-The [dual-radio setup](docs/radio-modules.md#experimental-dual-radio-with-bmcond)
-uses one dedicated bmcond container and separate rfd and HMIPServer containers.
-Each client uses a [Go PTY bridge](src/uds-pty-bridge/) to connect to its Unix socket.
-It requires a build of this branch. The HmIP-only option below remains available.
+Want to run `openccu-lite` without compiling or loading `pivccu-modules-dkms` or `eq3_char_loop` on the host? The image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) and a [Go PTY bridge](src/uds-pty-bridge/) so your host needs **zero custom kernel modules** — ideal for Raspberry Pi 5, immutable Linux, NAS appliances (Synology/TrueNAS), and managed Docker hosts. Both modes below are tested, though still marked experimental while gaining long-term soak time.
 
-### Driverless HmIP Mode via `bmcond` (No Host DKMS — Experimental)
+- **Supported transports:** `HB-RF-ETH` over UDP (`-E 192.0.2.50`), `HmIP-RFUSB` (`-U 1b1f:c020`), `HB-RF-USB` (`-U 0403:6f70`), `HB-RF-USB-2` (`-U 10c4:8c07`) over `libusb`, or a local UART such as Raspberry Pi `/dev/ttyAMA0` (`-t /dev/ttyAMA0`).
 
-If you only use **Homematic IP** (`HmIP-RF` + `VirtualDevices`) and want a zero-DKMS host (for example NAS appliances like Synology/TrueNAS, immutable Linux, managed Docker hosts, or a stock Raspberry Pi kernel without `pivccu-modules-dkms`), the `openccu-lite` image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) so `HMIPServer` can open the radio PTY directly without `multimacd` or `eq3_char_loop` ([upstream details](https://github.com/tostmann/bmcond#hmipserver-without-multimacd)). *(While `bmcond` itself can also feed `multimacd` for classic BidCoS-RF, `multimacd` still requires the host `eq3_char_loop` kernel module, so the zero-DKMS mode wired here is HmIP-only.)*
+#### Dual-Radio (`BidCoS-RF` + `HmIP-RF`)
 
-- **Supported transports:** `HB-RF-ETH` over UDP (`-E 192.0.2.50 --start-app`), `HmIP-RFUSB` (`-U 1b1f:c020`), `HB-RF-USB` (`-U 0403:6f70 --start-app`), `HB-RF-USB-2` (`-U 10c4:8c07 --start-app`) over `libusb`, or a local UART such as Raspberry Pi `/dev/ttyAMA0` (`-t /dev/ttyAMA0 --start-app`).
+Runs one dedicated `bmcond` backend container (`openccu-bmcond`) serving native Unix sockets to separate `rfd` and `hmipserver` containers (each bridged via its own private PTY). Requires a module running `DualCoPro_App` firmware; `multimacd` stays disabled and `bmcond`'s control API is disabled.
+
+- **Docker Compose:**
+  ```sh
+  BMCOND_ARGS="-E 192.0.2.50" \
+    docker compose -f docker-compose.yml -f compose.bmcond-dual.example.yml up -d
+  ```
+- **Podman Quadlets:** Install [quadlet/optional/openccu-bmcond.container](quadlet/optional/openccu-bmcond.container) alongside the standard units, set `BMCOND_ARGS`, and install the three dual drop-ins under `~/.config/containers/systemd/`:
+
+  | Source in [quadlet/drop-ins](quadlet/drop-ins/) | Destination |
+  | --- | --- |
+  | `openccu-radio-init-dual.conf.example` | `openccu-radio-init.container.d/dual.conf` |
+  | `openccu-rfd-dual.conf.example` | `openccu-rfd.container.d/dual.conf` |
+  | `openccu-hmipserver-dual.conf.example` | `openccu-hmipserver.container.d/dual.conf` |
+
+  Then run `systemctl --user daemon-reload && systemctl --user restart openccu.service`. See [docs/radio-modules.md](docs/radio-modules.md#experimental-dual-radio-with-bmcond) for USB/UART device passthrough, readiness checks, and rollback.
+
+#### HmIP-Only (`HmIP-RF` + `VirtualDevices`)
+
+If you only use Homematic IP, `hmipserver` can run `bmcond` in-container and open its PTY directly without a separate backend container (`--start-app` is passed for modules that boot into bootloader first, e.g. `HB-RF-ETH`, `HB-RF-USB(-2)`, or local UART; omit `--start-app` for `HmIP-RFUSB`):
+
 - **Docker Compose:**
   ```sh
   BMCOND_ARGS="-E 192.0.2.50 --start-app" \
     docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
   ```
-- **Podman Quadlets:** Install the following drop-ins under `~/.config/containers/systemd/`. Set `BMCOND_ARGS` in the HmIP drop-in, run `systemctl --user daemon-reload` and restart `openccu.service`.
+- **Podman Quadlets:** Install the following drop-ins under `~/.config/containers/systemd/`, set `BMCOND_ARGS` in the HmIP drop-in, run `systemctl --user daemon-reload`, and restart `openccu.service`:
 
   | Source in [quadlet/drop-ins](quadlet/drop-ins/) | Destination |
   | --- | --- |
@@ -108,7 +125,7 @@ If you only use **Homematic IP** (`HmIP-RF` + `VirtualDevices`) and want a zero-
   | `openccu-radio-init-radioless.conf.example` | `openccu-rfd.container.d/radioless.conf` |
   | `openccu-hmipserver-bmcond.conf.example` | `openccu-hmipserver.container.d/bmcond.conf` |
 
-`bmcond`'s unauthenticated `:9126` API is locked to `127.0.0.1` by default. See [docs/radio-modules.md](docs/radio-modules.md#experimental-driverless-hmip-via-bmcond-no-host-dkms) for firmware requirements (`DualCoPro_App`), USB passthrough, and caveats.
+`bmcond`'s unauthenticated `:9126` API is locked to `127.0.0.1` by default in HmIP-only mode. See [docs/radio-modules.md](docs/radio-modules.md#experimental-driverless-hmip-via-bmcond-no-host-dkms) for firmware requirements, USB passthrough, and caveats.
 
 ---
 
