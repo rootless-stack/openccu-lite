@@ -118,10 +118,10 @@ On hosts where installing `pivccu-modules-dkms` is not possible (for example Syn
 
 ### Experimental dual radio with bmcond
 
-This mode requires the feature image, bmcond 2026.12.2 with the bundled
-[Unix socket patch](../dockerfiles/openccu-lite/patches/bmcond-unix.patch),
-and a module running `DualCoPro_App`. It serves BidCoS-RF and HmIP-RF
-together. Stop any previous owner of the module first. Keep the existing
+The feature image uses native Unix sockets from
+[bmcond 2026.12.3](https://github.com/tostmann/bmcond/releases/tag/2026.12.3)
+to serve BidCoS-RF and HmIP-RF together. The module must run `DualCoPro_App`.
+Stop any previous owner of the module first. Keep the existing
 `/usr/local` data, including rfd's keys, address and device files. Back it
 up before switching. LAN-gateway responder mode (`HMLGW`) is incompatible.
 

@@ -89,7 +89,6 @@ RUN apt-get update && \
     install -d -o build -g build /src /out /out/bin /out/lib /out/overlay /out/licenses
 
 COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
-COPY --chown=build:build dockerfiles/openccu-lite/patches/bmcond-unix.patch /src/patches/bmcond-unix.patch
 COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
 COPY --chown=build:build vendor/pivccu /src/pivccu
 COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
@@ -115,10 +114,7 @@ RUN make -C /src/hmcfgusb CC=gcc \
     install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
 
 # 3b. bmcond (optional driverless radio transport, from vendor/bmcond)
-RUN git -C /src/bmcond apply /src/patches/bmcond-unix.patch && \
-    make -C /src/bmcond concentrator && \
-    gcc -D_GNU_SOURCE -Wall -Wextra -Werror -I/src/bmcond /src/bmcond/tools/test_unix_port.c /src/bmcond/port.c -lutil -o /tmp/test-port && \
-    timeout 10 /tmp/test-port && \
+RUN make -C /src/bmcond concentrator && \
     install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator
 
 # 4. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw

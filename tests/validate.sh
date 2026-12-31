@@ -226,7 +226,7 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
     if ./radio-health.sh bmcond; then exit 1; fi
     if flock -n /var/bmcond/owner.lock true; then exit 1; fi
     kill "$backend"
-    # Interrupted initial connect returns failure in bmcond 2026.12.2.
+    # Interrupting the initial connection attempt can return failure.
     wait "$backend" || test "$?" = 1
     unset BMCOND_ARGS
     perl
