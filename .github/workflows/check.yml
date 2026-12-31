@@ -1,5 +1,5 @@
 # Validates Quadlet units against Podman 5.5, docker-compose.yml syntax,
-# shell scripts, and Dockerfile-to-submodule version pins.
+# Go bridge, shell scripts, and Dockerfile-to-submodule version pins.
 name: check
 
 on:
@@ -12,6 +12,7 @@ on:
       - compose.bmcond.example.yml
       - compose.host.yml
       - dockerfiles/**
+      - src/uds-pty-bridge/**
       - tests/**
       - docs/radio-modules.md
       - vendor/**
@@ -25,6 +26,7 @@ on:
       - compose.bmcond.example.yml
       - compose.host.yml
       - dockerfiles/**
+      - src/uds-pty-bridge/**
       - tests/**
       - docs/radio-modules.md
       - vendor/**
@@ -41,6 +43,31 @@ env:
   PODMAN: quay.io/podman/stable:v5.5@sha256:25d49cf990843962043942db172c7ef5c6f85012384aada7976aec65906ae209
 
 jobs:
+  go-bridge:
+    strategy:
+      matrix:
+        tool: [uds-pty-bridge]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/${{ matrix.tool }}/go.mod
+          cache-dependency-path: src/${{ matrix.tool }}/go.*
+      - name: Check formatting, vet and test the Go tools
+        working-directory: src/${{ matrix.tool }}
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt -w on the following files"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+          go test ./...
+
   units:
     runs-on: ubuntu-26.04
     steps:

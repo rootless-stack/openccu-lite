@@ -30,9 +30,16 @@ uds-pty-bridge /var/bmcond/mmd_hmip.sock /tmp/radio/mmd_hmip
 Run from this directory on Linux with a mounted devpts filesystem.
 Tests use real terminals and Unix sockets and require no radio hardware.
 
+CI requires clean formatting and passing vet and test runs.
+
 ```sh
-go vet ./...
-go test -count=1 ./...
+gofmt -l .  # prints nothing
+go vet ./... && go test ./...
+```
+
+For race detection and a separate production build, run
+
+```sh
 go test -race ./...
 CGO_ENABLED=0 go build -trimpath -o /tmp/uds-pty-bridge .
 BRIDGE_BIN=/tmp/uds-pty-bridge go test -count=1 ./...
