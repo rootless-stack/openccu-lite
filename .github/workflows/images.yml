@@ -167,7 +167,7 @@ jobs:
       context: .
       file: dockerfiles/openccu-lite/Dockerfile
       submodules: true
-      arches: amd64 arm64 armv7
+      arches: ${{ github.event_name == 'pull_request' && 'amd64 arm64' || 'amd64 arm64 armv7' }}
       no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
       # Runs on each architecture (amd64, arm64, armv7) before candidate push.
       validate: tests/validate.sh
@@ -207,7 +207,7 @@ jobs:
       context: .
       file: dockerfiles/openccu-loom/Dockerfile
       submodules: true
-      arches: amd64 arm64 armv7
+      arches: ${{ github.event_name == 'pull_request' && 'amd64 arm64' || 'amd64 arm64 armv7' }}
       no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
       validate: tests/validate.sh
     secrets:
@@ -246,7 +246,7 @@ jobs:
       context: .
       file: dockerfiles/openccu-logic/Dockerfile
       submodules: true
-      arches: amd64 arm64 armv7
+      arches: ${{ github.event_name == 'pull_request' && 'amd64 arm64' || 'amd64 arm64 armv7' }}
       no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
       validate: tests/validate.sh
     secrets:
