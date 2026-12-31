@@ -32,9 +32,7 @@ RUN npm_config_cache=/tmp/npm-cache npm ci --no-audit --no-fund && \
     npm run build && \
     rm -rf node_modules
 
-FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS occulited-builder
-
-ARG OCCULITED_VERSION
+FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-builder
 
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
@@ -42,6 +40,16 @@ RUN addgroup -g 1001 build && \
     apk add --no-cache ca-certificates patch && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
+FROM go-builder AS bridge-builder
+COPY --chown=build:build src/uds-pty-bridge/ /src/
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+RUN go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/uds-pty-bridge . && \
+    BRIDGE_BIN=/out/uds-pty-bridge go test -mod=readonly -count=1 ./...
+
+FROM go-builder AS occulited-builder
+ARG OCCULITED_VERSION
 COPY --from=occulited-ui --chown=build:build /src /src
 
 COPY --chown=build:build dockerfiles/openccu-lite/patches/occulited-uds.patch /tmp/occulited-uds.patch
@@ -81,7 +89,6 @@ RUN apt-get update && \
     install -d -o build -g build /src /out /out/bin /out/lib /out/overlay /out/licenses
 
 COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
-COPY --chown=build:build dockerfiles/openccu-lite/uds-pty-bridge.c /src/uds-pty-bridge.c
 COPY --chown=build:build dockerfiles/openccu-lite/patches/bmcond-unix.patch /src/patches/bmcond-unix.patch
 COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
 COPY --chown=build:build vendor/pivccu /src/pivccu
@@ -93,10 +100,8 @@ USER build
 WORKDIR /src
 
 # 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
-#    uds-pty-bridge (AF_UNIX <-> PTY bridge for bmcond direct ports),
 #    and tclrega.so (clean-room session check shim for Tcl addons)
 RUN gcc -O2 -fPIC -shared -Wall -Werror -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
-    gcc -O2 -Wall -Wextra -Werror -o /out/bin/uds-pty-bridge /src/uds-pty-bridge.c -lutil && \
     gcc -O2 -fPIC -shared -Wall -Wextra -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
 
 # 2. detect_radio_module (from vendor/pivccu)
@@ -234,7 +239,7 @@ COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
 COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
-COPY --from=native-builder /out/bin/uds-pty-bridge /usr/bin/uds-pty-bridge
+COPY --from=bridge-builder /out/uds-pty-bridge /usr/bin/uds-pty-bridge
 COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
 
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www

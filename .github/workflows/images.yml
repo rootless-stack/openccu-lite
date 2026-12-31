@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - dockerfiles/**
+      - src/uds-pty-bridge/**
       - vendor/**
       - .gitmodules
       - tests/validate.sh
@@ -14,6 +15,7 @@ on:
   pull_request:
     paths:
       - dockerfiles/**
+      - src/uds-pty-bridge/**
       - vendor/**
       - .gitmodules
       - tests/validate.sh
@@ -107,7 +109,7 @@ jobs:
                 case "$f" in
                   .github/workflows/images.yml|tests/validate.sh|.gitmodules)
                     lite=true; loom=true; logic=true ;;
-                  tests/uds-bridge.pl|tests/dual-clients.pl|dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
+                  src/uds-pty-bridge/*|tests/uds-bridge.pl|tests/dual-clients.pl|dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
                     lite=true ;;
                   dockerfiles/openccu-loom/*|vendor/openccu-loom|vendor/openccu-loom/*)
                     loom=true ;;

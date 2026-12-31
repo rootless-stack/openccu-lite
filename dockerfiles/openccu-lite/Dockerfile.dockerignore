@@ -3,6 +3,9 @@
 # vendor/openccu-loom.
 *
 !dockerfiles/openccu-lite/**
+!src/uds-pty-bridge/*.go
+!src/uds-pty-bridge/go.mod
+!src/uds-pty-bridge/go.sum
 !vendor/occulited/**
 !vendor/openccu-lite/**
 !vendor/pivccu/**

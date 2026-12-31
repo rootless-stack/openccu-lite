@@ -87,6 +87,7 @@ systemctl restart "user@$(id -u openccu-svc).service" || true
 
 The [dual-radio setup](docs/radio-modules.md#experimental-dual-radio-with-bmcond)
 uses one dedicated bmcond container and separate rfd and HMIPServer containers.
+Each client uses a [Go PTY bridge](src/uds-pty-bridge/) to connect to its Unix socket.
 It requires a build of this branch. The HmIP-only option below remains available.
 
 ### Driverless HmIP Mode via `bmcond` (No Host DKMS — Experimental)
