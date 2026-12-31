@@ -13,7 +13,7 @@ ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
 
-FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-builder
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-builder
 
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
@@ -23,21 +23,23 @@ RUN addgroup -g 1001 build && \
 
 FROM go-builder AS occulited-builder
 ARG OCCULITED_VERSION
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
 # occulited commits the embedded UI alongside its Go source.
 COPY --chown=build:build vendor/occulited /src
 
 USER build
 WORKDIR /src
 RUN export CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go && \
-    go build -trimpath \
+    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+      go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
       -o /out/occulited ./cmd/occulited && \
     cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
     cp catalog/catalog.json /out/catalog/catalog.json
 
-FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS native-builder
-
-ARG OPENCCU_BASE_VERSION
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS native-base
 
 # hadolint ignore=DL3008
 RUN apt-get update && \
@@ -59,44 +61,18 @@ RUN apt-get update && \
     useradd -u 1001 -g build -M -s /usr/sbin/nologin build && \
     install -d -o build -g build /src /out /out/bin /out/lib /out/overlay /out/licenses
 
-COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
-COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
-COPY --chown=build:build vendor/pivccu /src/pivccu
-COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
-COPY --chown=build:build vendor/bmcond /src/bmcond
+# Dedicated stage so OpenCCU-Base (and openccu-lite overlay/hmlangw) stays cached
+# across bmcond, occulited, pivccu, and hmcfgusb bumps.
+FROM native-base AS openccu-base-builder
+
+ARG OPENCCU_BASE_VERSION
+
 COPY --chown=build:build vendor/openccu-lite /src/openccu-lite
 
 USER build
 WORKDIR /src
 
-# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
-#    and tclrega.so (clean-room session check shim for Tcl addons)
-RUN EXTRA_LDFLAGS=""; \
-    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
-    gcc -O2 -fPIC -shared -Wall -Werror ${EXTRA_LDFLAGS} -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
-    gcc -O2 -fPIC -shared -Wall -Wextra ${EXTRA_LDFLAGS} -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
-
-# 2. detect_radio_module (from vendor/pivccu)
-RUN EXTRA_LDFLAGS=""; \
-    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
-    make -C /src/pivccu/detect_radio_module \
-      CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread ${EXTRA_LDFLAGS}" && \
-    install -m 0755 /src/pivccu/detect_radio_module/detect_radio_module /out/bin/detect_radio_module
-
-# 3. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher, from vendor/hmcfgusb)
-RUN EXTRA_LDFLAGS=""; \
-    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
-    make -C /src/hmcfgusb CC=gcc \
-      CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" LDFLAGS="${EXTRA_LDFLAGS}" flash-hmcfgusb && \
-    install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
-
-# 3b. bmcond (optional driverless radio transport, from vendor/bmcond)
-RUN EXTRA_LDFLAGS=""; \
-    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
-    make -C /src/bmcond LDFLAGS="${EXTRA_LDFLAGS}" concentrator && \
-    install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator
-
-# 4. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw
+# 1. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw
 RUN EXTRA_LDFLAGS=""; \
     if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
     make -C /src/openccu-lite/buildroot-external/package/hmlangw \
@@ -126,7 +102,7 @@ RUN EXTRA_LDFLAGS=""; \
       chmod 0755 "/out/overlay/bin/${script}"; \
     done
 
-# 5. OpenCCU-Base: all radio daemons, Tcl modules, device types, HMServer/HMIPServer JARs
+# 2. OpenCCU-Base: all radio daemons, Tcl modules, device types, HMServer/HMIPServer JARs
 RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
       https://git.openccu-lite.de/openccu-lite/OpenCCU-Base.git /src/openccu-base && \
     /src/openccu-lite/buildroot-external/board/lite/hmip-clients-guard.sh /src/openccu-base && \
@@ -190,6 +166,57 @@ RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
           done' _ {} +; \
     fi
 
+FROM native-base AS native-builder
+
+COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
+COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
+COPY --chown=build:build vendor/pivccu /src/pivccu
+COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
+COPY --chown=build:build vendor/bmcond /src/bmcond
+
+USER build
+WORKDIR /src
+
+# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
+#    and tclrega.so (clean-room session check shim for Tcl addons)
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    gcc -O2 -fPIC -shared -Wall -Werror ${EXTRA_LDFLAGS} -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
+    gcc -O2 -fPIC -shared -Wall -Wextra ${EXTRA_LDFLAGS} -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
+
+# 2. detect_radio_module (from vendor/pivccu)
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -C /src/pivccu/detect_radio_module \
+      CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread ${EXTRA_LDFLAGS}" && \
+    install -m 0755 /src/pivccu/detect_radio_module/detect_radio_module /out/bin/detect_radio_module
+
+# 3. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher, from vendor/hmcfgusb)
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -C /src/hmcfgusb CC=gcc \
+      CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" LDFLAGS="${EXTRA_LDFLAGS}" flash-hmcfgusb && \
+    install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
+
+# 4. bmcond (optional driverless radio transport, from vendor/bmcond)
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -C /src/bmcond LDFLAGS="${EXTRA_LDFLAGS}" concentrator && \
+    install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator && \
+    if [ "$(uname -m)" = "aarch64" ]; then \
+      find /out/bin /out/lib -type f -exec sh -eu -c ' \
+        for elf do \
+          aligns=$(readelf -lW "$elf" 2>/dev/null | awk '\''$1 == "LOAD" { print $NF }'\''); \
+          [ -n "$aligns" ] || continue; \
+          for a in $aligns; do \
+            if [ "$((a))" -lt 65536 ]; then \
+              echo "ERROR: $elf PT_LOAD alignment $a < 65536 (breaks 16 KiB page kernels like Pi 5)" >&2; \
+              exit 1; \
+            fi; \
+          done; \
+        done' _ {} +; \
+    fi
+
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 ARG LITE_VERSION
@@ -236,30 +263,30 @@ COPY --from=occulited-builder /out/catalog/catalog.json /etc/occulite/catalog.js
 
 # Native shims, radio detector, flasher, and hmlangw
 COPY --from=native-builder /out/lib/libbindlo.so /usr/lib/openccu-lite/libbindlo.so
-COPY --from=native-builder /out/lib/libNRJavaSerial.so /usr/lib/openccu-lite/libNRJavaSerial.so
+COPY --from=openccu-base-builder /out/lib/libNRJavaSerial.so /usr/lib/openccu-lite/libNRJavaSerial.so
 COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
 COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
-COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
+COPY --from=openccu-base-builder /out/bin/hmlangw /bin/hmlangw
 
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
-COPY --from=native-builder /out/rootfs/bin/ /bin/
-COPY --from=native-builder /out/rootfs/lib/ /usr/lib/openccu-lite/
-COPY --from=native-builder /out/rootfs/usr/lib/tcl8.2/homematic/ /usr/lib/tcltk/homematic/
-COPY --from=native-builder /out/rootfs/opt/HMServer/ /opt/HMServer/
-COPY --from=native-builder /out/rootfs/opt/HmIP/ /opt/HmIP/
-COPY --from=native-builder /out/rootfs/firmware/ /firmware/
-COPY --from=native-builder /out/rootfs/www/ /www/
-COPY --from=native-builder /src/openccu-base/etc/config_templates/ /etc/config_templates/
-COPY --from=native-builder /out/licenses/HMSL2.txt /usr/share/openccu-lite/licenses/HMSL2.txt
+COPY --from=openccu-base-builder /out/rootfs/bin/ /bin/
+COPY --from=openccu-base-builder /out/rootfs/lib/ /usr/lib/openccu-lite/
+COPY --from=openccu-base-builder /out/rootfs/usr/lib/tcl8.2/homematic/ /usr/lib/tcltk/homematic/
+COPY --from=openccu-base-builder /out/rootfs/opt/HMServer/ /opt/HMServer/
+COPY --from=openccu-base-builder /out/rootfs/opt/HmIP/ /opt/HmIP/
+COPY --from=openccu-base-builder /out/rootfs/firmware/ /firmware/
+COPY --from=openccu-base-builder /out/rootfs/www/ /www/
+COPY --from=openccu-base-builder /src/openccu-base/etc/config_templates/ /etc/config_templates/
+COPY --from=openccu-base-builder /out/licenses/HMSL2.txt /usr/share/openccu-lite/licenses/HMSL2.txt
 
 # openccu-lite overrides (HMSL 2.0 modified pages/configs, backup scripts, coprocessor firmware)
-COPY --from=native-builder /out/overlay/etc/hmipserver.default /etc/hmipserver.default
-COPY --from=native-builder /out/overlay/etc/config_templates/ /etc/config_templates/
-COPY --from=native-builder /out/overlay/opt/HMServer/pages/ /opt/HMServer/pages/
-COPY --from=native-builder /out/overlay/firmware/ /firmware/
-COPY --from=native-builder /out/overlay/bin/ /bin/
+COPY --from=openccu-base-builder /out/overlay/etc/hmipserver.default /etc/hmipserver.default
+COPY --from=openccu-base-builder /out/overlay/etc/config_templates/ /etc/config_templates/
+COPY --from=openccu-base-builder /out/overlay/opt/HMServer/pages/ /opt/HMServer/pages/
+COPY --from=openccu-base-builder /out/overlay/firmware/ /firmware/
+COPY --from=openccu-base-builder /out/overlay/bin/ /bin/
 
 COPY dockerfiles/openccu-lite/HMServer.conf /etc/HMServer.conf
 COPY dockerfiles/openccu-lite/reboot-shim.sh /sbin/reboot
