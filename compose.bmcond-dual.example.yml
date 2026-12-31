@@ -4,7 +4,8 @@ services:
   radio-init:
     depends_on:
       bmcond:
-        condition: service_healthy
+        condition: service_started
+        required: false
     devices: !reset []
     environment:
       BMCOND_DUAL: "1"
@@ -44,7 +45,8 @@ services:
       radio-init:
         condition: service_healthy
       bmcond:
-        condition: service_healthy
+        condition: service_started
+        required: false
     devices: !reset []
     environment:
       BMCOND_DUAL: "1"
@@ -56,7 +58,8 @@ services:
       radio-init:
         condition: service_healthy
       bmcond:
-        condition: service_healthy
+        condition: service_started
+        required: false
     devices: !reset []
     environment:
       BMCOND_DUAL: "1"

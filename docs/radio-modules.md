@@ -67,10 +67,25 @@ Run `systemctl --user daemon-reload && systemctl --user restart openccu.service`
 #### Readiness, Recovery & Rollback
 
 - **Startup** — Both Compose and Quadlet start `bmcond` first. Its passive health check looks for at least one listening socket. Before starting either client, `radio-init` runs [bmcond-probe](../src/bmcond-probe/) against **both** sockets. It reads the module type, firmware, serial, SGTIN and both radio addresses, releases the sockets and passes a private `/tmp/radio/identity.json` to `occulited` via `RADIO_EXTERNAL_IDENTITY_FILE`.
-- **Recovery** — The probe retries for up to 90 seconds, including when Docker restores containers out of order. An incomplete identity stops planning. After replacing the module, restart the whole stack to refresh the plan. Restarting just `bmcond` leaves the running plan in place.
 - **Client connections** — Each client waits up to 30 s for its socket, then the [Go PTY bridge](../src/uds-pty-bridge/) allows up to 30 s to connect once the daemon opens the PTY.
 - **Recovery:** If a backend disconnects, replaces its socket, blocks writes past bridge limits, or a daemon leaves its PTY disconnected for 120 s, the client supervisor exits non-zero so Compose/Quadlet restarts it. Verify both interfaces with a real command after a restart.
 - **Rollback:** Stop the stack, remove the dual override/optional unit and its drop-ins, restore the previous radio config, and start the stack.
+
+#### Startup without a radio
+
+Dual mode gives the probe eight seconds to read a complete identity. If the radio is missing, unresponsive or returns invalid data, the Web UI starts and the radio plan uses the external label **Radio unavailable - retrying**. Both client containers wait without launching `rfd` or `HMIPServer`. Their health checks accept this intentional wait, so check the interfaces in the UI for actual radio availability. The planner records the reason in `/run/occulite/radio/bmcond.pending` and logs the probe error.
+
+After each failed attempt the planner waits ten seconds and probes again. When a known module returns, it regenerates the plan and releases both clients without restarting the Web UI. Factory resets and restores run only once at startup. Configuration or storage errors that prevent writing a plan still fail startup.
+
+A missing host device mapped with `devices:` can stop Docker from creating the backend container. Fix the mapping or reconnect the hardware and start the backend again. The planner needs both ports for dual mode.
+
+#### Replacing a radio
+
+Stop the whole stack before changing hardware. A running stack probes only during startup and recovery from a failed startup. Restarting just `bmcond` keeps the previous plan.
+
+If the detected SGTIN differs from the saved HmIP module or is absent from an existing set of HMIPServer identity files, the plan label changes to **Radio replacement awaiting confirmation**. The saved pin and pairing files remain in place. Check the SGTIN in the `radio-init` logs against the new device and back up the system before allowing HMIPServer to attempt an adapter exchange.
+
+For an intentional exchange, set `BMCOND_ACCEPT_SGTIN` to the exact 24-digit hexadecimal SGTIN **only on radio-init**. Use the service's `environment` in a Compose override or `Environment=BMCOND_ACCEPT_SGTIN=...` in the Quadlet planner's `[Container]` drop-in. Restart the full stack (including daemon-reload for Quadlet). Verify HmIP communication before removing the override. Approval allows an exchange attempt and cannot guarantee that HMIPServer will migrate the network.
 
 ### HmIP-Only (`HmIP-RF` + `VirtualDevices`)
 

@@ -24,16 +24,10 @@ Volume=%t/openccu-lite/var:/var:z
 Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=16m
 Exec=/usr/libexec/openccu-lite/run-bmcond.sh
 HealthCmd=["/usr/libexec/openccu-lite/radio-health.sh", "bmcond"]
-HealthStartupCmd=["/usr/libexec/openccu-lite/radio-health.sh", "bmcond"]
-HealthStartupInterval=3s
-HealthStartupSuccess=1
-HealthStartupRetries=0
-HealthStartupTimeout=2s
 HealthInterval=15s
 HealthTimeout=2s
 HealthRetries=3
 HealthStartPeriod=90s
-Notify=healthy
 HealthOnFailure=kill
 StopTimeout=15
 

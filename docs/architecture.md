@@ -33,8 +33,8 @@ See [docs/home-assistant.md](home-assistant.md):
 
 In dual mode, `openccu-bmcond` starts first and owns the radio for the lifetime of the stack. It has no dependency on the plan or the Compose readiness marker.
 
-1. `openccu-radio-init` prepares the shared runtime directories (oneshot in Quadlet; kept alive in Compose to hold the shared tmpfs mounts).
-2. With `BMCOND_DUAL=1`, it first reads the module identity through both `bmcond` sockets and sets `RADIO_BACKEND=external` and `RADIO_EXTERNAL_IDENTITY_FILE`. In all modes it then runs `occulited radio run`, writing `/run/occulite/radio/{plan.json,modules.json,<daemon>.env,<daemon>.enabled}`, `/var/etc/*.conf`, and `/usr/local/etc/config/InterfacesList.xml`.
+1. `openccu-radio-init` prepares the shared runtime directories. Compose keeps the planner alive to hold the shared tmpfs mounts. Quadlet uses a oneshot except in dual mode.
+2. With `BMCOND_DUAL=1`, it probes both sockets and sets `RADIO_BACKEND=external`. An accepted module supplies `RADIO_EXTERNAL_IDENTITY_FILE`. Otherwise the planner publishes a [degraded plan](radio-modules.md#startup-without-a-radio) and keeps retrying. In all modes it then runs `occulited radio run`, writing `/run/occulite/radio/{plan.json,modules.json,<daemon>.env,<daemon>.enabled}`, `/var/etc/*.conf`, and `/usr/local/etc/config/InterfacesList.xml`.
 3. Only planned radio daemons marked `.enabled` start:
    - **Quadlets:** `ConditionPathExists=%t/openccu-lite/run/radio/<daemon>.enabled` skips unused units cleanly.
    - **Compose:** `radio-init` writes `/run/occulite/compose-ready` once planning succeeds; consumers wait for it so unordered Docker restarts stay safe, and disabled services idle as healthy.

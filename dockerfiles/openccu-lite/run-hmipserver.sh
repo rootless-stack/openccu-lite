@@ -16,6 +16,8 @@ if [ -n "$BMCOND_ARGS" ] && [ -n "$BMCOND_DUAL" ]; then
   exit 2
 fi
 
+wait_for_radio
+
 if [ -z "${BMCOND_ARGS}" ] && [ ! -e /run/occulite/radio/hmipserver.enabled ]; then
   echo "openccu-hmipserver: disabled by radio plan"
   exit 0

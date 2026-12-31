@@ -60,6 +60,20 @@ start_bmcond() {
   set +f
 }
 
+# Both clients stay idle while radio-init owns the ports. Read the final
+# environment and run daemon prep only after the new plan is complete.
+wait_for_radio() {
+  [ -n "$BMCOND_DUAL" ] || return 0
+  [ -e /run/occulite/radio/bmcond.pending ] || return 0
+  trap 'exit 0' TERM INT
+  touch "$RADIO_RUN_DIR/waiting"
+  while [ -e /run/occulite/radio/bmcond.pending ]; do
+    sleep 1 &
+    wait "$!"
+  done
+  rm -f "$RADIO_RUN_DIR/waiting"
+}
+
 start_bridge() {
   test -e /run/occulite/radio/bmcond.enabled
   # Engine restores clients independently. Wait before Java opens its PTY

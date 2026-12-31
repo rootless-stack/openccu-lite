@@ -20,6 +20,8 @@ trap 'exit 0' TERM INT
 service=${1##*/run-}
 service=${service%.sh}
 if [ "$service" = radio-init ]; then
+    # The dual planner publishes readiness itself and retries in place.
+    if [ "${BMCOND_DUAL:-}" = 1 ]; then exec "$@"; fi
     # Keep both tmpfs volumes mounted after the one-shot planner exits.
     trap 'rm -f "$ready"' EXIT
     rm -f "$ready"

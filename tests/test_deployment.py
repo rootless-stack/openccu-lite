@@ -196,13 +196,20 @@ class Deployment(unittest.TestCase):
             self.assertEqual("openccu-bmcond.service" in after, dual)
             if dual:
                 self.assertIn("openccu-bmcond.service", values(unit, "Wants"))
-                self.assertEqual(deps["bmcond"]["condition"], "service_healthy")
-                self.assertTrue(deps["bmcond"]["required"])
+                self.assertEqual(deps["bmcond"]["condition"], "service_started")
+                self.assertFalse(deps["bmcond"]["required"])
             directories = " ".join(values(unit, "ExecStartPre")).split()
             for path in ("%t/openccu-lite/run", "%t/openccu-lite/var"):
                 self.assertIn(path, directories)
-            self.assertEqual(values(unit, "Type"), ["oneshot"])
-            self.assertEqual(values(unit, "RemainAfterExit"), ["yes"])
+            if dual:
+                self.assertEqual(values(unit, "Type")[-1], "notify")
+                self.assertEqual(values(unit, "RemainAfterExit")[-1], "no")
+                self.assertIn("--sdnotify=healthy", argv)
+                for flag in ("--health-cmd", "--health-startup-cmd"):
+                    self.assertEqual(json.loads(options(flag)[0]), ["test", "-e", "/tmp/radio/ready"])
+            else:
+                self.assertEqual(values(unit, "Type"), ["oneshot"])
+                self.assertEqual(values(unit, "RemainAfterExit"), ["yes"])
             self.assertEqual(health, ["CMD", "test", "-e", "/run/occulite/compose-ready"])
             return
 
@@ -221,17 +228,18 @@ class Deployment(unittest.TestCase):
             ordered.add("lan")
         self.assertEqual(deps.keys(), ordered)
         for dep in ordered:
-            self.assertTrue(deps[dep]["required"])
+            self.assertEqual(deps[dep]["required"], dep != "bmcond")
         if bmcond == "bmcond-dual" and name in {"rfd", "hmipserver"}:
-            self.assertEqual(deps["bmcond"]["condition"], "service_healthy")
+            self.assertEqual(deps["bmcond"]["condition"], "service_started")
             self.assertIn("openccu-bmcond.service", values(unit, "PartOf"))
         if "multimacd" in ordered:
             self.assertEqual(deps["multimacd"]["condition"], "service_started")
         self.assertEqual(values(unit, "Restart"), ["always" if name == "occulited" else "on-failure"])
-        self.assertIn("--sdnotify=healthy", argv)
+        self.assertEqual("--sdnotify=healthy" in argv, name != "bmcond")
         self.assertEqual(options("--health-on-failure"), ["kill"])
         probe = json.loads(options("--health-cmd")[0])
-        self.assertEqual(json.loads(options("--health-startup-cmd")[0]), probe)
+        if name != "bmcond":
+            self.assertEqual(json.loads(options("--health-startup-cmd")[0]), probe)
         if name == "occulited" or (bmcond == "bmcond-dual" and name in {"rfd", "hmipserver", "bmcond"}):
             self.assertEqual(health, ["CMD", *probe])
         else:
