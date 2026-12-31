@@ -46,14 +46,5 @@ BRIDGE_BIN=/tmp/uds-pty-bridge go test -count=1 ./...
 ```
 
 The image build runs the process tests against the compiled Go executable.
-The same tests can exercise the retained C reference. The white-box tests
-in `pty_linux_test.go` always exercise Go internals.
-
-```sh
-cc -O2 -Wall -Wextra -Werror ../../dockerfiles/openccu-lite/uds-pty-bridge.c \
-  -o /tmp/uds-pty-bridge-c -lutil
-BRIDGE_BIN=/tmp/uds-pty-bridge-c go test -count=1 ./...
-```
-
 The final image checks in `tests/validate.sh` also exercise the installed
 binary and launch each proprietary client against a simulated backend.

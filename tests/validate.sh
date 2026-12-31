@@ -190,12 +190,7 @@ run_check \
         http://127.0.0.1:18183/api/homematic.cgi | grep -q "JSONRPCError"
 ' sh "$(cat "$(dirname "$0")/../quadlet/lan/relay.tcl")"
 
-# 4. Exercise PTY reopens, backpressure and socket EOF on Linux.
-run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-privileges \
-    --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m \
-    "$ref" perl <"$(dirname "$0")/uds-bridge.pl"
-
-# 5. Generate a dual plan and start each real client against a local test socket.
+# 4. Generate a dual plan and start each real client against a local test socket.
 # shellcheck disable=SC2016
 run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-privileges \
     --memory=512m --hostname localhost --env BMCOND_DUAL=1 \
