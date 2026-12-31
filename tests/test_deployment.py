@@ -108,7 +108,7 @@ class Deployment(unittest.TestCase):
                 self.assertEqual(services.keys() - {"lan"}, generated.keys() - omitted)
                 for name, unit in generated.items():
                     with self.subTest(bmcond=bmcond, lan=lan, service=name):
-                        if name not in ("radio-init", "occulited"):
+                        if name not in ("radio-init", "occulited", "bmcond"):
                             conditions = [f"%t/openccu-lite/run/radio/{name}.enabled"]
                             if name == "hmipserver":
                                 conditions = (
@@ -183,7 +183,21 @@ class Deployment(unittest.TestCase):
         self.assertIn("openccu.service", " ".join(values(unit, "PartOf")).split())
         self.assertEqual(service["restart"], "unless-stopped")
         health = service["healthcheck"]["test"]
+        deps = service.get("depends_on", {})
+        after = " ".join(values(unit, "After")).split()
+        if name == "bmcond":
+            self.assertFalse(deps)
+            self.assertNotIn("openccu-radio-init.service", after)
+            self.assertFalse(values(unit, "ConditionPathExists"))
+            self.assertIn("%t/openccu-lite/var", " ".join(values(unit, "ExecStartPre")).split())
         if name == "radio-init":
+            dual = bmcond == "bmcond-dual"
+            self.assertEqual(set(deps), {"bmcond"} if dual else set())
+            self.assertEqual("openccu-bmcond.service" in after, dual)
+            if dual:
+                self.assertIn("openccu-bmcond.service", values(unit, "Wants"))
+                self.assertEqual(deps["bmcond"]["condition"], "service_healthy")
+                self.assertTrue(deps["bmcond"]["required"])
             directories = " ".join(values(unit, "ExecStartPre")).split()
             for path in ("%t/openccu-lite/run", "%t/openccu-lite/var"):
                 self.assertIn(path, directories)
@@ -192,10 +206,11 @@ class Deployment(unittest.TestCase):
             self.assertEqual(health, ["CMD", "test", "-e", "/run/occulite/compose-ready"])
             return
 
-        deps = service["depends_on"]
-        after = " ".join(values(unit, "After")).split()
-        self.assertEqual(deps["radio-init"]["condition"], "service_healthy")
-        self.assertIn("openccu-radio-init.service", after)
+        if name != "bmcond":
+            self.assertEqual(deps["radio-init"]["condition"], "service_healthy")
+            self.assertIn("openccu-radio-init.service", after)
+        if name in {"rfd", "hmipserver", "occulited"}:
+            self.assertIn("openccu-radio-init.service", values(unit, "Requires"))
         # Ordering after a skipped systemd unit does not start it. Compose
         # removes that dependency entirely in the driverless profile.
         ordered = {dep.removeprefix("openccu-").removesuffix(".service") for dep in after if dep.startswith("openccu-")}

@@ -8,7 +8,7 @@
 # at build time so eQ-3 HMSL 2.0 binaries stay out of the repository.
 # Version ARG pins and submodule commits are verified by tests/check-pins.sh.
 
-ARG OCCULITED_VERSION=0bdb228e0ea438e49e17cefd6eea4c4283539b37
+ARG OCCULITED_VERSION=af09744b5d9f9cb210164346171a655563b1def1
 ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
@@ -28,6 +28,13 @@ WORKDIR /src
 ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
 RUN go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/uds-pty-bridge . && \
     BRIDGE_BIN=/out/uds-pty-bridge go test -mod=readonly -count=1 ./...
+
+FROM go-builder AS probe-builder
+COPY --chown=build:build src/bmcond-probe/ /src/
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+RUN go test -mod=readonly ./... && go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/bmcond-probe .
 
 FROM go-builder AS occulited-builder
 ARG OCCULITED_VERSION
@@ -250,6 +257,7 @@ COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
 COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
+COPY --from=probe-builder /out/bmcond-probe /usr/bin/bmcond-probe
 COPY --from=bridge-builder /out/uds-pty-bridge /usr/bin/uds-pty-bridge
 COPY --from=native-builder /out/bin/hmlangw /bin/hmlangw
 

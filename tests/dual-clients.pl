@@ -5,6 +5,82 @@ use IO::Socket::UNIX;
 use IO::Select;
 use POSIX qw(WNOHANG);
 
+# Exercise the real concentrator, Unix sockets and planner together. Only the
+# physical DualCoPro module (on bmcond's loopback TCP transport) is simulated.
+use IO::Socket::INET;
+
+sub reply {
+    my ($dst, $cnt, $payload) = @_;
+    my $frame = pack("nCC", length($payload) + 2, $dst, $cnt) . $payload;
+    my $crc = 0xd77f;
+    for my $b (unpack("C*", "\xfd" . $frame)) {
+        $crc ^= $b << 8;
+        for (1..8) {
+            $crc = (($crc << 1) ^ ($crc & 0x8000 ? 0x8005 : 0)) & 0xffff;
+        }
+    }
+    $frame .= pack("n", $crc);
+    $frame =~ s/([\xfc\xfd])/"\xfc" . chr(ord($1) ^ 0x80)/ge;
+    return "\xfd" . $frame;
+}
+
+sub module {
+    my ($server) = @_;
+    my $radio = $server->accept or die "accept: $!";
+    my %answers = (
+        "0/0"   => "\x04\x02DualCoPro_App",
+        "254/1" => "\x05\x01DualCoPro_App",
+        "254/4" => "\x05\x01" . pack("H*", "3014F711A000040000000A02"),
+        "1/2"   => pack("C*", 4,1,4,4,22,1,0,0,1,0,0),
+        "1/3"   => "\x04\x01\x00",
+        "1/9"   => "\x04\x01\x03",
+        "2/1"   => "\x06\x01\x3f\x0a\x15",
+        "2/10"  => "\x06\x01" . ("\0" x 4),
+        "3/2"   => "\x01\x01\0\0",
+        "3/7"   => "\x01\x01PEQ0000001",
+        "3/8"   => "\x01\x01\x1e\x0a\x02",
+    );
+    my $frame = "";
+    while (sysread($radio, my $b, 1)) {
+        if ($b eq "\xfd") { $frame = ""; next }
+        if ($b eq "\xfc") {
+            sysread($radio, $b, 1) or die "incomplete escape";
+            $b = chr(ord($b) ^ 0x80);
+        }
+        $frame .= $b;
+        next if length($frame) < 2 || length($frame) < 4 + unpack("n", $frame);
+        my (undef, $dst, $cnt, $cmd) = unpack("nCCC", $frame);
+        my $data = $answers{"$dst/$cmd"} // die "unexpected module command $dst/$cmd";
+        print $radio reply($dst, $cnt, $data) or die "reply: $!";
+    }
+}
+
+{
+    my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1) or die $!;
+    local $ENV{BMCOND_ARGS} = "-N 127.0.0.1:" . $server->sockport;
+    my $sim = fork() // die $!;
+    if (!$sim) { module($server); exit 0 }
+    close $server;
+    my $backend = fork() // die $!;
+    if (!$backend) {
+        # Docker Engine may start the planner first after a reboot.
+        sleep 1;
+        exec "./compose-start.sh", "/usr/libexec/openccu-lite/run-bmcond.sh" or die $!;
+    }
+    delete $ENV{BMCOND_ARGS};
+    for (1..2) {
+        system("timeout", "25", "./run-radio-init.sh") == 0 or die "radio-init failed: $?";
+    }
+    kill 'TERM', $backend;
+    waitpid($backend, 0);
+    waitpid($sim, 0);
+    die "radio simulator failed" if $?;
+    for my $name (qw(mmd_bidcos mmd_hmip)) {
+        unlink "/var/bmcond/$name.sock" if -S "/var/bmcond/$name.sock";
+    }
+    print "bmcond identity probed twice before client startup\n";
+}
+
 sub listener {
     my ($path) = @_;
     return IO::Socket::UNIX->new(

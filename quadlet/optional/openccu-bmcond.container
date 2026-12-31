@@ -2,9 +2,8 @@
 Description=openccu-lite: direct BidCoS and HmIP radio
 PartOf=openccu.service
 Before=openccu.service
-After=network-online.target openccu-radio-init.service
+After=network-online.target
 Wants=network-online.target
-ConditionPathExists=%t/openccu-lite/run/radio/bmcond.enabled
 
 [Container]
 Image=ghcr.io/rootless-stack/openccu-lite:3
@@ -21,7 +20,6 @@ NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
 Environment="BMCOND_ARGS=-E 192.0.2.50"
-Volume=%t/openccu-lite/run:/run/occulite:ro,z
 Volume=%t/openccu-lite/var:/var:z
 Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=16m
 Exec=/usr/libexec/openccu-lite/run-bmcond.sh
@@ -40,6 +38,7 @@ HealthOnFailure=kill
 StopTimeout=15
 
 [Service]
+ExecStartPre=/usr/bin/mkdir -p %t/openccu-lite/var
 Restart=on-failure
 RestartSec=5
 TimeoutStartSec=120

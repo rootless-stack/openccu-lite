@@ -25,7 +25,7 @@ Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concent
 
 ### Dual-Radio (`BidCoS-RF` + `HmIP-RF`)
 
-Runs one dedicated `bmcond` backend container (`openccu-bmcond`) serving owner-only Unix stream sockets under `/var/bmcond` to separate `rfd` and `hmipserver` containers, each using its own private PTY under `/tmp/radio`. `multimacd` stays disabled, `occulited` runs with `RADIO_BACKEND=external` (shown as "External radio" in the UI), and `bmcond`'s control API is disabled. Stop any previous owner of the radio module before switching; `HMLGW` responder mode is incompatible.
+Runs one dedicated `bmcond` backend container (`openccu-bmcond`) serving owner-only Unix stream sockets under `/var/bmcond` to separate `rfd` and `hmipserver` containers, each using its own private PTY under `/tmp/radio`. `multimacd` stays disabled, `occulited` runs with `RADIO_BACKEND=external`, and `bmcond`'s control API is disabled. Stop any previous owner of the radio module before switching; `HMLGW` responder mode is incompatible.
 
 #### Docker Compose
 
@@ -66,7 +66,9 @@ Run `systemctl --user daemon-reload && systemctl --user restart openccu.service`
 
 #### Readiness, Recovery & Rollback
 
-- **Startup:** `openccu-bmcond` passes its startup probe once at least one Unix socket is listening in `/proc/net/unix` (without connecting). Each client waits up to 30 s for its socket, then the [Go PTY bridge](../src/uds-pty-bridge/) allows up to 30 s to connect once the daemon opens the PTY.
+- **Startup** — Both Compose and Quadlet start `bmcond` first. Its passive health check looks for at least one listening socket. Before starting either client, `radio-init` runs [bmcond-probe](../src/bmcond-probe/) against **both** sockets. It reads the module type, firmware, serial, SGTIN and both radio addresses, releases the sockets and passes a private `/tmp/radio/identity.json` to `occulited` via `RADIO_EXTERNAL_IDENTITY_FILE`.
+- **Recovery** — The probe retries for up to 90 seconds, including when Docker restores containers out of order. An incomplete identity stops planning. After replacing the module, restart the whole stack to refresh the plan. Restarting just `bmcond` leaves the running plan in place.
+- **Client connections** — Each client waits up to 30 s for its socket, then the [Go PTY bridge](../src/uds-pty-bridge/) allows up to 30 s to connect once the daemon opens the PTY.
 - **Recovery:** If a backend disconnects, replaces its socket, blocks writes past bridge limits, or a daemon leaves its PTY disconnected for 120 s, the client supervisor exits non-zero so Compose/Quadlet restarts it. Verify both interfaces with a real command after a restart.
 - **Rollback:** Stop the stack, remove the dual override/optional unit and its drop-ins, restore the previous radio config, and start the stack.
 

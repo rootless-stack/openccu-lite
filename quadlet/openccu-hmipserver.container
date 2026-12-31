@@ -1,4 +1,5 @@
 [Unit]
+Requires=openccu-radio-init.service
 Description=openccu-lite: HmIP, HmIP-Wired, and VirtualDevices (hmipserver)
 PartOf=openccu.service openccu-multimacd.service
 Before=openccu.service

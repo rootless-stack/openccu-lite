@@ -14,6 +14,7 @@ on:
       - compose.lan.yml
       - dockerfiles/**
       - src/uds-pty-bridge/**
+      - src/bmcond-probe/**
       - tests/**
       - vendor/**
       - .gitmodules
@@ -28,6 +29,7 @@ on:
       - compose.lan.yml
       - dockerfiles/**
       - src/uds-pty-bridge/**
+      - src/bmcond-probe/**
       - tests/**
       - vendor/**
       - .gitmodules
@@ -44,6 +46,9 @@ env:
 
 jobs:
   go-bridge:
+    strategy:
+      matrix:
+        tool: [uds-pty-bridge, bmcond-probe]
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,10 +56,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: src/uds-pty-bridge/go.mod
-          cache-dependency-path: src/uds-pty-bridge/go.sum
-      - name: Check formatting, vet and test the Go bridge
-        working-directory: src/uds-pty-bridge
+          go-version-file: src/${{ matrix.tool }}/go.mod
+          cache-dependency-path: src/${{ matrix.tool }}/go.*
+      - name: Check formatting, vet and test the Go tools
+        working-directory: src/${{ matrix.tool }}
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then

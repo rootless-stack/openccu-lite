@@ -2,7 +2,6 @@
 # One owner of the module and both direct ports. No HTTP control API.
 set -eu
 : "${BMCOND_ARGS:?Set the radio transport on the bmcond service}"
-test -e /run/occulite/radio/bmcond.enabled
 umask 077
 dir=/var/bmcond
 install -d -m 0700 "$dir"

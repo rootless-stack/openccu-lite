@@ -2,6 +2,9 @@
 # Set BMCOND_ARGS on the backend only. For GPIO add devices: [/dev/ttyAMA0].
 services:
   radio-init:
+    depends_on:
+      bmcond:
+        condition: service_healthy
     devices: !reset []
     environment:
       BMCOND_DUAL: "1"
@@ -23,15 +26,7 @@ services:
     command: ["/usr/libexec/openccu-lite/run-bmcond.sh"]
     environment:
       BMCOND_ARGS: "${BMCOND_ARGS:--E 192.0.2.50}"
-    depends_on:
-      radio-init:
-        condition: service_healthy
     volumes:
-      - type: volume
-        source: openccu-run
-        target: /run/occulite
-        read_only: true
-        volume: {nocopy: true}
       - type: volume
         source: openccu-var
         target: /var
