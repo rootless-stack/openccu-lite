@@ -1,62 +1,80 @@
 # Radio Modules & Hardware Matrix
 
-`openccu-radio-init` runs `occulited radio run` on every stack start, probing all visible radio devices and writing the active plan to `/run/occulite/radio/plan.json` (inspectable under **System → Interfaces → Connections** in the Web UI).
-
-Only the daemons required by your hardware and settings start; unused daemons stay stopped.
-
-## Supported Hardware Overview
-
-| Hardware | Radio Protocols | Host Kernel Driver | Device Node | Daemons Started |
-| --- | --- | --- | --- | --- |
-| **RPI-RF-MOD** on Raspberry Pi GPIO | BidCoS-RF + HmIP-RF | `pivccu-modules-raspberrypi` + `pivccu-modules-dkms` (`generic_raw_uart`, `eq3_char_loop`) | `/dev/raw-uart` | `multimacd`, `rfd`, `hmipserver` (`HMIPServer.jar`) |
-| **HM-MOD-RPI-PCB** on Raspberry Pi GPIO | BidCoS-RF + HmIP-RF | `pivccu-modules-raspberrypi` + `pivccu-modules-dkms` (`generic_raw_uart`, `eq3_char_loop`) | `/dev/raw-uart` | `multimacd` (required even for HmIP-only), `rfd`, `hmipserver` |
-| **HB-RF-USB** / **HB-RF-USB-2** (+ RPI-RF-MOD or HM-MOD-RPI-PCB) | BidCoS-RF + HmIP-RF | `pivccu-modules-dkms` (`hb_rf_usb` / `hb_rf_usb_2`, `generic_raw_uart`, `eq3_char_loop`) | `/dev/raw-uart*` | `multimacd`, `rfd`, `hmipserver` |
-| **HmIP-RFUSB** (dual firmware `4.x`) | BidCoS-RF + HmIP-RF | `pivccu-modules-dkms` (`generic_raw_uart` binds `1b1f:c020`, `eq3_char_loop`) | `/dev/raw-uart*` | `multimacd`, `rfd`, `hmipserver` |
-| **HmIP-RFUSB-TK** or **HmIP-RFUSB** (`< 4.0` HmIP-only firmware) | HmIP-RF only | `pivccu-modules-dkms` (`generic_raw_uart`) or `cp210x` | `/dev/raw-uart*` | `hmipserver` directly (no `multimacd`, no `rfd`) |
-| **HM-CFG-USB-2** (`1b1f:c00f`) | BidCoS-RF only | None (`libusb` via udev rule) | `/dev/bus/usb/*` | `rfd` (+ `HMServer.jar` if no HmIP module) |
-| **HB-RF-ETH** (+ RPI-RF-MOD or HM-MOD-RPI-PCB) | BidCoS-RF + HmIP-RF | `pivccu-modules-dkms` (`hb_rf_eth`, `generic_raw_uart`, `eq3_char_loop`) | `/dev/raw-uart*` | `multimacd`, `rfd`, `hmipserver` |
-| **HM-LGW-O-TW-W-EU** / **HM-CFG-LAN** | BidCoS-RF (LAN) | None (TCP over `Network=host`) | none | `rfd` |
-| **HMW-LGW-O-DR-GS-EU** | BidCoS-Wired RS485 (LAN) | None (TCP over `Network=host`) | none | `hs485d` |
-| **HmIP-HAP** / **HmIPW-DRAP** | HmIP-RF / HmIP-Wired (LAN) | None (UDP/TCP over `Network=host`; requires an HmIP local module for key/routing) | via HmIP module | `hmipserver` (`HMIPServer.jar`) |
-| **No radio (`HmIP=none`, `BidCoS=none`)** | VirtualDevices only | None | none | `hmipserver` (`HMServer.jar`), `occulited` |
+`openccu-radio-init` runs `occulited radio run` on every stack start, probing visible radio hardware and writing the active plan to `/run/occulite/radio/plan.json` (inspectable under **System → Interfaces → Connections**). Only the daemons required by your hardware and settings start; unused daemons stay stopped.
 
 ---
 
-## Hardware-Specific Configuration
+## Driverless Mode via `bmcond` (No Host DKMS — Experimental)
 
-### Multiple Radio Modules (e.g. GPIO + `HB-RF-USB-2` or `HmIP-RFUSB`)
+Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator` `2026.12.4`) so you can run `openccu-lite` **without host DKMS kernel modules or `eq3_char_loop`** — ideal for Raspberry Pi 5, immutable Linux, NAS appliances (Synology/TrueNAS), and managed Docker hosts.
 
-When two raw-uart devices exist (`/dev/raw-uart` and `/dev/raw-uart1`), expose both to `openccu-radio-init`, `openccu-multimacd`, and `openccu-hmipserver`:
+The daily [upstream-submodules workflow](../.github/workflows/upstream-submodules.yml) selects the latest stable numeric `bmcond` tag and updates the submodule and this page in the same PR. For a manual bump, check out the release tag in `vendor/bmcond`, update the version above and run `./tests/check-pins.sh`. The check compares the checked-out commit and documented version with the release in `vendor/bmcond/version.txt`.
 
-- **Quadlet drop-in** (`~/.config/containers/systemd/openccu-radio-init.container.d/devices.conf`, and matching drop-ins for `openccu-multimacd` / `openccu-hmipserver`):
+### Supported Transports
 
-```ini
-[Container]
-AddDevice=/dev/raw-uart1:/dev/raw-uart1
-```
+| Hardware | `BMCOND_ARGS` (HmIP-only) | Device Passthrough |
+| --- | --- | --- |
+| **`HB-RF-ETH`** (UDP) | `-E 192.0.2.50 --start-app` | None (network only) |
+| **`HB-RF-USB-2`** (`libusb`) | `-U 10c4:8c07 --start-app` | `/dev/bus/usb` |
+| **`HB-RF-USB`** (`libusb`) | `-U 0403:6f70 --start-app` | `/dev/bus/usb` |
+| **`HmIP-RFUSB`** (`libusb`) | `-U 1b1f:c020` | `/dev/bus/usb` |
+| **Local UART** (e.g. Pi 5 GPIO) | `-t /dev/ttyAMA0 --start-app` | `/dev/ttyAMA0` |
 
-- **Docker Compose** (`compose.override.yml`):
+- **USB passthrough:** Use `Volume=/dev/bus/usb:/dev/bus/usb` in Quadlets (or bind-mount `/dev/bus/usb` + `device_cgroup_rules: ["c 189:* rw"]` in Compose) instead of a single `--device` path so USB re-enumeration after a reset or replug recovers automatically. All USB VID/PIDs above are covered by `host/udev/60-openccu-lite-radio.rules`.
 
-```yaml
-services:
-  radio-init:
-    devices:
-      - /dev/raw-uart1:/dev/raw-uart1
-  multimacd:
-    devices:
-      - /dev/raw-uart1:/dev/raw-uart1
-  hmipserver:
-    devices:
-      - /dev/raw-uart1:/dev/raw-uart1
-```
+### HmIP-Only (`HmIP-RF` + `VirtualDevices`)
 
-Then select which module serves HmIP-RF and BidCoS-RF under **System → Interfaces → Connections** in the Web UI and restart the stack.
+Runs `bmcond` in-container inside `openccu-hmipserver` so `HMIPServer` opens the PTY directly without a separate backend container. `run-hmipserver.sh` forces `BMCOND_API_BIND=127.0.0.1` so `bmcond`'s unauthenticated `:9126` API never binds to `0.0.0.0`.
+
+- **Docker Compose:**
+  ```sh
+  BMCOND_ARGS="-E 192.0.2.50 --start-app" \
+    docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+  ```
+- **Podman Quadlets:** Install under `~/.config/containers/systemd/`, set `BMCOND_ARGS` in `bmcond.conf`, then `systemctl --user daemon-reload && systemctl --user restart openccu.service`:
+
+  | Source in [quadlet/drop-ins/](../quadlet/drop-ins/) | Destination |
+  | --- | --- |
+  | `openccu-radio-init-radioless.conf.example` | `openccu-radio-init.container.d/radioless.conf` |
+  | `openccu-radio-init-radioless.conf.example` | `openccu-rfd.container.d/radioless.conf` |
+  | `openccu-hmipserver-bmcond.conf.example` | `openccu-hmipserver.container.d/bmcond.conf` |
+
+---
+
+## Standard Hardware Matrix (`piVCCU` Kernel Drivers & LAN Gateways)
+
+| Hardware | Protocols | Host Driver | Device Node | Daemons Started |
+| --- | --- | --- | --- | --- |
+| **RPI-RF-MOD** (Pi GPIO) | BidCoS-RF + HmIP-RF | `pivccu-modules-raspberrypi` + `pivccu-modules-dkms` | `/dev/raw-uart` | `multimacd`, `rfd`, `hmipserver` |
+| **HM-MOD-RPI-PCB** (Pi GPIO) | BidCoS-RF + HmIP-RF | `pivccu-modules-raspberrypi` + `pivccu-modules-dkms` | `/dev/raw-uart` | `multimacd`, `rfd`, `hmipserver` |
+| **HB-RF-USB** / **HB-RF-USB-2** | BidCoS-RF + HmIP-RF | `pivccu-modules-dkms` | `/dev/raw-uart*` | `multimacd`, `rfd`, `hmipserver` |
+| **HmIP-RFUSB** (firmware `4.x`) | BidCoS-RF + HmIP-RF | `pivccu-modules-dkms` | `/dev/raw-uart*` | `multimacd`, `rfd`, `hmipserver` |
+| **HmIP-RFUSB-TK** / `< 4.0` | HmIP-RF only | `pivccu-modules-dkms` or `cp210x` | `/dev/raw-uart*` | `hmipserver` directly |
+| **HM-CFG-USB-2** (`1b1f:c00f`) | BidCoS-RF only | None (`libusb` via udev) | `/dev/bus/usb/*` | `rfd` (+ `HMServer.jar`) |
+| **HB-RF-ETH** | BidCoS-RF + HmIP-RF | `pivccu-modules-dkms` (`hb_rf_eth`) | `/dev/raw-uart*` | `multimacd`, `rfd`, `hmipserver` |
+| **HM-LGW** / **HM-CFG-LAN** | BidCoS-RF (LAN) | None (`Network=host`) | none | `rfd` |
+| **HMW-LGW** | BidCoS-Wired (LAN) | None (`Network=host`) | none | `hs485d` |
+| **HmIP-HAP** / **HmIPW-DRAP** | HmIP-RF / Wired (LAN) | None (requires local HmIP module) | via HmIP module | `hmipserver` |
+| **None** (`HmIP=none`, `BidCoS=none`) | VirtualDevices only | None | none | `hmipserver` (`HMServer.jar`), `occulited` |
+
+---
+
+## Hardware-Specific Configuration (`piVCCU` & LAN)
+
+### Multiple Radio Modules
+
+Expose additional `/dev/raw-uart1` nodes to `radio-init`, `multimacd`, and `hmipserver`, then assign protocols under **System → Interfaces → Connections** and restart:
+
+- **Quadlet drop-ins** (`openccu-{radio-init,multimacd,hmipserver}.container.d/devices.conf`):
+  ```ini
+  [Container]
+  AddDevice=/dev/raw-uart1:/dev/raw-uart1
+  ```
+- **Compose** (`compose.override.yml`): add `/dev/raw-uart1:/dev/raw-uart1` under `devices:` for `radio-init`, `multimacd`, and `hmipserver`.
 
 ### Direct HmIP-Only Module (`HmIP-RFUSB-TK` or `HmIP=direct`, `BidCoS=none`)
 
-When `multimacd` is skipped, `hmipserver` opens `/dev/raw-uart` directly instead of `/dev/mmd_hmip`. Override `AddDevice=` on `openccu-hmipserver`:
-
-- **Quadlet drop-in** (`~/.config/containers/systemd/openccu-hmipserver.container.d/devices.conf`):
+When `multimacd` is skipped, override `AddDevice=` on `openccu-hmipserver` (`openccu-hmipserver.container.d/devices.conf`) so it opens `/dev/raw-uart` directly:
 
 ```ini
 [Container]
@@ -64,54 +82,27 @@ AddDevice=
 AddDevice=/dev/raw-uart:/dev/raw-uart
 ```
 
-### `HM-CFG-USB-2` (Classic BidCoS USB Adapter, `1b1f:c00f`)
+### `HM-CFG-USB-2` (`1b1f:c00f`)
 
-`host/udev/60-openccu-lite-radio.rules` already grants `openccu-svc` `0660` access to `1b1f:c00f`. Expose `/dev/bus/usb` to `openccu-radio-init` and `openccu-rfd`:
+Expose `/dev/bus/usb` to `openccu-radio-init` and `openccu-rfd` via `Volume=/dev/bus/usb:/dev/bus/usb` (clear `AddDevice=` on `openccu-rfd` if there is no `/dev/mmd_bidcos`).
 
-- **Quadlet drop-ins** (`openccu-radio-init.container.d/usb.conf` and `openccu-rfd.container.d/usb.conf`):
+### `HB-RF-ETH` (Kernel Driver)
 
-```ini
-[Container]
-Volume=/dev/bus/usb:/dev/bus/usb
-```
-
-If you have no `multimacd` / `/dev/mmd_bidcos`, clear `AddDevice=` before adding `/dev/bus/usb` in `openccu-rfd.container.d/usb.conf`.
-
-### `HB-RF-ETH` (Ethernet Radio Carrier)
-
-Because rootless containers cannot `modprobe` kernel modules or write to `/sys/class/hb-rf-eth/hb-rf-eth/connect`, configure the host kernel module directly:
+Rootless containers cannot `modprobe` or write `/sys/class/hb-rf-eth/hb-rf-eth/connect`; configure the host kernel module directly:
 
 ```sh
-sudo cp /opt/rootless-stack/openccu-lite/host/modprobe.d/hb_rf_eth.conf.example \
-  /etc/modprobe.d/hb_rf_eth.conf
+sudo cp /opt/rootless-stack/openccu-lite/host/modprobe.d/hb_rf_eth.conf.example /etc/modprobe.d/hb_rf_eth.conf
 # Edit /etc/modprobe.d/hb_rf_eth.conf and set connect=<HB-RF-ETH-IP>
 sudo sed -i 's/^# hb_rf_eth$/hb_rf_eth/' /etc/modules-load.d/openccu-lite.conf
 sudo modprobe hb_rf_eth
 ```
 
-Once connected, the host exposes `/dev/raw-uart*` automatically and `openccu-radio-init` detects the attached `RPI-RF-MOD` or `HM-MOD-RPI-PCB` identically to a local GPIO module.
+### LAN-Gateway-Only or Radioless Setup
 
-### LAN-Gateway-Only or Radioless Setup (`HM-LGW`, `HMW-LGW`, `VirtualDevices`)
-
-If the host has no `/dev/raw-uart` or `/dev/eq3loop` device:
-
-1. Clear `AddDevice=` in drop-ins for `openccu-radio-init`, `openccu-rfd`, and `openccu-hmipserver` (or remove the `devices:` entries in `compose.override.yml`).
-2. To run `VirtualDevices` alone (`HMServer.jar` without an HmIP module), set `occulite.hmip.adapter=none` in `data/etc/config/crRFD/hmip_user.conf` (or via **System → Interfaces → Connections**).
-3. Configure `HM-LGW-O-TW-W-EU` and `HMW-LGW-O-DR-GS-EU` under **System → Interfaces → LAN devices** in the Web UI, then restart the stack (`systemctl --user restart openccu.service` or `docker compose down && docker compose up -d`) so `rfd` and `hs485d` pick up the new gateways.
+1. Clear `AddDevice=` on `openccu-radio-init`, `openccu-rfd`, and `openccu-hmipserver` (or remove `devices:` in Compose).
+2. For `VirtualDevices` alone, set `occulite.hmip.adapter=none` in `data/etc/config/crRFD/hmip_user.conf` (or via **System → Interfaces → Connections**).
+3. Add `HM-LGW` / `HMW-LGW` under **System → Interfaces → LAN devices** and restart the stack.
 
 ### BidCoS LAN-Gateway Mode (`/usr/local/HMLGW`)
 
-To run this host as a BidCoS LAN gateway for another CCU, create the empty marker file `data/HMLGW` (mounted at `/usr/local/HMLGW`) and restart the stack (with `--profile langw` in Docker Compose). `openccu-radio-init` will enable `multimacd` and `hmlangw` only, leaving `rfd`, `hmipserver`, and `hs485d` disabled.
-
-### Experimental: Driverless HmIP via `bmcond` (No Host DKMS)
-
-On hosts where installing `pivccu-modules-dkms` is not possible (for example Synology/TrueNAS, immutable Linux, or managed Docker hosts), the image bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator`) as an **experimental** userspace transport for **HmIP-only** setups (`HB-RF-ETH` over UDP or `HmIP-RFUSB` / `HB-RF-USB(-2)` over `libusb`).
-
-- **Limitations:** Zero-DKMS mode here is HmIP-only because `HMIPServer` opens `bmcond`'s PTY directly without `multimacd` ([bmcond: HMIPServer without multimacd](https://github.com/tostmann/bmcond#hmipserver-without-multimacd)); `bmcond` itself can also bridge BidCoS-RF in front of `multimacd`, but `multimacd` still requires the host `eq3_char_loop` kernel module. No Raspberry Pi GPIO reset pin on plain UART (`-t`), and not yet long-term soak-tested with `HMIPServer.jar`. With `--start-app` (bmcond `>= 2026.12.1`), `HM-MOD-RPI-PCB` on `HB-RF-ETH` is supported when flashed with `DualCoPro_App` firmware (the original `Co_CPU_App` firmware does not expose the PTY and will time out after 30 s).
-- **USB adapters (`libusb`):** `HmIP-RFUSB` uses `-U 1b1f:c020`, `HB-RF-USB` uses `-U 0403:6f70 --start-app`, and `HB-RF-USB-2` uses `-U 10c4:8c07 --start-app` (all covered by `host/udev/60-openccu-lite-radio.rules`). Use `Volume=/dev/bus/usb:/dev/bus/usb` in Podman Quadlets (and bind-mount `/dev/bus/usb` with `device_cgroup_rules: ["c 189:* rw"]` in Docker Compose) rather than `AddDevice=` / `devices:`, so USB re-enumeration after a port reset or replug recovers automatically.
-- **Security:** `run-hmipserver.sh` forces `BMCOND_API_BIND=127.0.0.1` so `bmcond`'s unauthenticated `:9126` admin/flash API never binds to `0.0.0.0`.
-- **Quadlet drop-ins:** follow the [driverless installation table](../README.md#driverless-hmip-mode-via-bmcond-no-host-dkms--experimental). Clear the device mapping on both radio-init and rfd so a configured LAN gateway can start rfd without `/dev/mmd_bidcos`.
-- **Docker Compose:** layer [compose.bmcond.example.yml](../compose.bmcond.example.yml) on top of `docker-compose.yml`:
-  ```sh
-  BMCOND_ARGS="-E 192.0.2.50 --start-app" docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
-  ```
+Create an empty `data/HMLGW` marker file and restart (with `--profile langw` in Compose). `openccu-radio-init` enables `multimacd` and `hmlangw` only.

@@ -1,6 +1,4 @@
-# Daily check for upstream openccu-lite and occulited releases on
-# git.openccu-lite.de, synchronizing both submodules and Dockerfile ARG pins
-# in a single PR so tests/check-pins.sh stays green.
+# Sync upstream releases, build pins and the documented bmcond version in one PR.
 name: upstream-submodules
 
 on:
@@ -21,7 +19,7 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      - name: Update upstream submodules and sync Dockerfile pins
+      - name: Update upstream submodules, build pins and radio documentation
         id: sync
         run: |
           set -euo pipefail
@@ -57,6 +55,21 @@ jobs:
           git -C vendor/hmcfgusb fetch origin "${hmcfgusb_rev}"
           git -C vendor/hmcfgusb checkout -q "${hmcfgusb_rev}"
 
+          # bmcond tags are unprefixed year.month.release numbers.
+          bmcond_tag=$(git -C vendor/bmcond ls-remote --tags --refs origin \
+            | sed -nE 's|^.*refs/tags/([0-9]{4}\.[0-9]{1,2}\.[0-9]+)$|\1|p' \
+            | sort -V | tail -n 1)
+          if [ -z "$bmcond_tag" ]; then
+            echo "ERROR: could not resolve latest stable bmcond tag" >&2
+            exit 1
+          fi
+          git -C vendor/bmcond fetch --depth 1 origin tag "$bmcond_tag"
+          git -C vendor/bmcond checkout -q --detach "refs/tags/$bmcond_tag"
+          test "$(cat vendor/bmcond/version.txt)" = "$bmcond_tag"
+          # Match the literal Markdown code spans.
+          # shellcheck disable=SC2016
+          sed -i -E 's/(`busmatic-concentrator` `)[0-9.]+`/\1'"$bmcond_tag"'`/' docs/radio-modules.md
+
           df=dockerfiles/openccu-lite/Dockerfile
           sed -i \
             -e "s|^ARG OCCULITED_VERSION=.*|ARG OCCULITED_VERSION=${occ_commit}|" \
@@ -68,30 +81,35 @@ jobs:
           ./tests/check-pins.sh
 
           if [ -n "$(git status --porcelain)" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "lite_ver=${lite_ver}" >> "$GITHUB_OUTPUT"
+            {
+              echo "changed=true"
+              echo "bmcond_ver=$bmcond_tag"
+              echo "lite_ver=$lite_ver"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Open PR with updated submodules and Dockerfile pins
+      - name: Open or refresh the upstream release PR
         if: steps.sync.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          BMCOND_VER: ${{ steps.sync.outputs.bmcond_ver }}
           LITE_VER: ${{ steps.sync.outputs.lite_ver }}
         run: |
           branch="chore/upstream-sync"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$branch"
-          git add vendor/openccu-lite vendor/occulited vendor/pivccu vendor/hmcfgusb dockerfiles/openccu-lite/Dockerfile
-          git commit -m "chore(deps): sync upstream openccu-lite ${LITE_VER}"
+          git add vendor/openccu-lite vendor/occulited vendor/pivccu vendor/hmcfgusb vendor/bmcond \
+            dockerfiles/openccu-lite/Dockerfile docs/radio-modules.md
+          title="chore(deps): sync openccu-lite $LITE_VER and bmcond $BMCOND_VER"
+          body="Update openccu-lite, occulited and their build pins, plus bmcond and its documented release."
+          git commit -m "chore(deps): sync upstream releases"
           git fetch origin "$branch" 2>/dev/null || true
           git push --force-with-lease origin "$branch"
-          if ! gh pr view "$branch" >/dev/null 2>&1; then
-            gh pr create \
-              --head "$branch" \
-              --base main \
-              --title "chore(deps): sync upstream openccu-lite ${LITE_VER}" \
-              --body "Automated sync of \`vendor/openccu-lite\`, \`vendor/occulited\`, and pinned \`Dockerfile\` build arguments."
+          if [ "$(gh pr view "$branch" --json state --jq .state 2>/dev/null)" = OPEN ]; then
+            gh pr edit "$branch" --title "$title" --body "$body"
+          else
+            gh pr create --head "$branch" --base main --title "$title" --body "$body"
           fi
