@@ -1,6 +1,5 @@
 #!/bin/sh
-# check-pins.sh — verifies Dockerfile ARG pins and vendored submodules stay
-# synchronized with vendor/openccu-lite's package pins and vendor/openccu-loom.
+# Verify Dockerfile pins, vendored release tags and the documented bmcond version.
 set -eu
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,7 +23,7 @@ check_eq() {
 check_tag_at_head() {
     name=$1 dir=$2 want=$3
     head=$(git -C "$dir" rev-parse HEAD)
-    if got=$(git -C "$dir" rev-parse --verify "${want}^{commit}" 2>/dev/null); then
+    if got=$(git -C "$dir" rev-parse --verify "refs/tags/${want}^{commit}" 2>/dev/null); then
         if [ "$got" = "$head" ]; then
             printf 'OK:   %s=%s (%s)\n' "$name" "$want" "$head"
             return 0
@@ -58,3 +57,15 @@ check_tag_at_head PIVCCU_SUBMODULE "$repo/vendor/pivccu"           "$want_pivccu
 check_eq HMCFGUSB_SUBMODULE   "$hmcfgusb_commit"                           "$want_hmcfgusb"
 check_tag_at_head LOOM_VERSION     "$repo/vendor/openccu-loom"     "v$(arg_val "$df_loom" LOOM_VERSION)"
 check_tag_at_head LOGIC_VERSION    "$repo/vendor/lite-addon-logic" "v$(arg_val "$df_logic" LOGIC_VERSION)"
+
+# bmcond builds its version from version.txt and uses unprefixed release tags.
+bmcond_ver=$(cat "$repo/vendor/bmcond/version.txt")
+if ! printf '%s\n' "$bmcond_ver" | grep -Eq '^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$'; then
+    echo "FAIL: invalid bmcond release version" >&2
+    exit 1
+fi
+check_tag_at_head BMCOND_SUBMODULE "$repo/vendor/bmcond" "$bmcond_ver"
+# Match the literal Markdown code spans.
+# shellcheck disable=SC2016
+bmcond_doc=$(sed -nE 's/.*`busmatic-concentrator` `([0-9.]+)`.*/\1/p' "$repo/docs/radio-modules.md")
+check_eq BMCOND_DOC_VERSION "$bmcond_doc" "$bmcond_ver"

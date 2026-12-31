@@ -16,6 +16,7 @@ on:
       - src/uds-pty-bridge/**
       - src/bmcond-probe/**
       - tests/**
+      - docs/radio-modules.md
       - vendor/**
       - .gitmodules
       - .github/workflows/check.yml
@@ -31,6 +32,7 @@ on:
       - src/uds-pty-bridge/**
       - src/bmcond-probe/**
       - tests/**
+      - docs/radio-modules.md
       - vendor/**
       - .gitmodules
       - .github/workflows/check.yml
@@ -99,7 +101,7 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - name: Verify Dockerfile pins match submodules
+      - name: Verify Dockerfile pins, submodule tags and documented versions
         run: ./tests/check-pins.sh
       - name: ShellCheck wrapper and test scripts
         run: shellcheck dockerfiles/openccu-lite/*.sh tests/*.sh
