@@ -23,10 +23,10 @@ RUN addgroup -g 1001 build && \
     install -d -o build -g build /src /tmp/npm-cache
 
 COPY --chown=build:build vendor/occulited /src
-COPY dockerfiles/openccu-lite/patches/occulited-ui-uds.patch /tmp/occulited-ui-uds.patch
+COPY dockerfiles/openccu-lite/patches/occulited-radio-backend.patch /tmp/occulited-radio-backend.patch
 USER build
 WORKDIR /src
-RUN patch -p1 < /tmp/occulited-ui-uds.patch
+RUN patch -p1 < /tmp/occulited-radio-backend.patch
 WORKDIR /src/ui
 RUN npm_config_cache=/tmp/npm-cache npm ci --no-audit --no-fund && \
     npm run build && \
@@ -37,7 +37,7 @@ FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a0
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache ca-certificates patch && \
+    apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
 FROM go-builder AS bridge-builder
@@ -52,12 +52,10 @@ FROM go-builder AS occulited-builder
 ARG OCCULITED_VERSION
 COPY --from=occulited-ui --chown=build:build /src /src
 
-COPY --chown=build:build dockerfiles/openccu-lite/patches/occulited-uds.patch /tmp/occulited-uds.patch
 USER build
 WORKDIR /src
-RUN patch -p1 < /tmp/occulited-uds.patch
 RUN export CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go && \
-    go test -run '^(TestExternal|TestBMCondDual)' ./internal/radio && \
+    go test -run '^TestExternal' ./internal/radio && \
     go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
       -o /out/occulited ./cmd/occulited && \

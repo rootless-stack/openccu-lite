@@ -207,6 +207,7 @@ run_check -i --network none --read-only --cap-drop=ALL --security-opt no-new-pri
     printf "\n[Interface 1]\nType = HMLGW2\nName = test-gateway\n" >>/etc/config/rfd.conf
     ./run-radio-init.sh
     ./run-radio-init.sh
+    grep -Eq "\"radio_backend\"[[:space:]]*:[[:space:]]*\"external\"" /run/occulite/radio/plan.json
     for name in BidCos-RF HmIP-RF VirtualDevices; do
         test "$(grep -c "<name>$name</name>" /etc/config/InterfacesList.xml)" = 1
     done

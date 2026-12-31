@@ -9,6 +9,13 @@ set -eu
 # shellcheck source=/dev/null
 . /usr/libexec/openccu-lite/radio-helper.sh
 
+# BMCOND_DUAL coordinates the containers. Only the planner needs RADIO_BACKEND.
+if [ -n "$BMCOND_DUAL" ]; then
+  export RADIO_BACKEND=external
+else
+  export RADIO_BACKEND=auto
+fi
+
 mkdir -p \
   /usr/local/etc/config \
   /usr/local/etc/occulite \

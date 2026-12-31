@@ -186,8 +186,9 @@ without `--start-app`, `--raw-uart`, `--bidcos` or `--hmip`. The control API
 is disabled. The backend publishes two owner-only stream sockets under
 `/var/bmcond` once the module supports both protocols. Each client uses a
 private PTY under `/tmp/radio`. No client shares the backend's devpts mount.
-The upstream external-plan flag `multimacd_uds` remains set for the UI and
-runtime configuration. The actual `multimacd` service stays disabled.
+With `BMCOND_DUAL=1`, radio-init sets `RADIO_BACKEND=external` for occulited.
+The UI shows “External radio” and `multimacd` stays disabled. Otherwise
+radio-init selects `auto` for normal hardware detection.
 
 The shared backend passes its startup probe when at least one of its two
 socket paths exists and appears as a listening stream in Linux
