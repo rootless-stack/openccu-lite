@@ -138,6 +138,11 @@ run_check "$ref" sh -eu -c '
         fi
     done
 
+    if grep -Eq "^[[:space:]]*Legacy\.RemoveUnreachableClients[[:space:]]*=" /etc/config_templates/crRFD.conf; then
+        echo "/etc/config_templates/crRFD.conf must not set Legacy.RemoveUnreachableClients" >&2
+        exit 1
+    fi
+
     /bin/tclsh /dev/stdin <<EOF
 load /lib/tclrpc.so
 load /lib/tclrega.so
