@@ -8,29 +8,10 @@
 # at build time so eQ-3 HMSL 2.0 binaries stay out of the repository.
 # Version ARG pins and submodule commits are verified by tests/check-pins.sh.
 
-ARG OCCULITED_VERSION=1548e170945401862f3751a2263b84811fa51f9c
+ARG OCCULITED_VERSION=99ed4c5ca728663a6d57972869d509b66bf1b77d
 ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
-
-# Rebuild the embedded SPA so its asset hashes and service worker match the UDS UI.
-FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS occulited-ui
-
-# hadolint ignore=DL3018
-RUN addgroup -g 1001 build && \
-    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache ca-certificates patch && \
-    install -d -o build -g build /src /tmp/npm-cache
-
-COPY --chown=build:build vendor/occulited /src
-COPY dockerfiles/openccu-lite/patches/occulited-radio-backend.patch /tmp/occulited-radio-backend.patch
-USER build
-WORKDIR /src
-RUN patch -p1 < /tmp/occulited-radio-backend.patch
-WORKDIR /src/ui
-RUN npm_config_cache=/tmp/npm-cache npm ci --no-audit --no-fund && \
-    npm run build && \
-    rm -rf node_modules
 
 FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-builder
 
@@ -50,7 +31,8 @@ RUN go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/uds-pty-bridge . &
 
 FROM go-builder AS occulited-builder
 ARG OCCULITED_VERSION
-COPY --from=occulited-ui --chown=build:build /src /src
+# occulited commits the embedded UI alongside its Go source.
+COPY --chown=build:build vendor/occulited /src
 
 USER build
 WORKDIR /src

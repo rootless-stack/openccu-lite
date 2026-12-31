@@ -4,7 +4,7 @@
 	shallow = true
 [submodule "vendor/occulited"]
 	path = vendor/occulited
-	url = https://git.openccu-lite.de/openccu-lite/occulited.git
+	url = https://git.openccu-lite.de/macgeneral/occulited.git
 	shallow = true
 [submodule "vendor/pivccu"]
 	path = vendor/pivccu
