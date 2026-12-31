@@ -8,7 +8,7 @@
 # at build time so eQ-3 HMSL 2.0 binaries stay out of the repository.
 # Version ARG pins and submodule commits are verified by tests/check-pins.sh.
 
-ARG OCCULITED_VERSION=99ed4c5ca728663a6d57972869d509b66bf1b77d
+ARG OCCULITED_VERSION=ba6b155c67657668483930ebaf336fb57792e74a
 ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
