@@ -4,9 +4,11 @@
 
 ---
 
-## Driverless Mode via `bmcond` (No Host DKMS — Experimental, Tested)
+## Driverless Mode via `bmcond` (No Host DKMS — Experimental)
 
-Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator` `2026.12.3`) and a [Go PTY bridge](../src/uds-pty-bridge/) so you can run `openccu-lite` **without host DKMS kernel modules or `eq3_char_loop`** — ideal for Raspberry Pi 5, immutable Linux, NAS appliances (Synology/TrueNAS), and managed Docker hosts. Both modes below are tested, though still marked experimental while gaining long-term soak time.
+Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) (`busmatic-concentrator` `2026.12.3`) and a [Go PTY bridge](../src/uds-pty-bridge/) so you can run `openccu-lite` **without host DKMS kernel modules or `eq3_char_loop`** — ideal for Raspberry Pi 5, immutable Linux, NAS appliances (Synology/TrueNAS), and managed Docker hosts.
+
+> **Hardware-tested scope:** Dual-radio mode has been verified on real hardware with `HM-MOD-RPI-PCB` on Raspberry Pi GPIO (`/dev/ttyAMA0`) and `HB-RF-USB`. Other combinations (`HB-RF-USB-2`, `HB-RF-ETH`, `HmIP-RFUSB`, `RPI-RF-MOD`) are supported by `bmcond` and simulated in tests, and hardware reports are welcome.
 
 ### Supported Transports
 
