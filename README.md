@@ -9,7 +9,7 @@ Rootless, multi-arch (`amd64`, `arm64`, `arm/v7`) container stack for [openccu-l
 
 - **Protocols:** `HmIP-RF`, `HmIP-Wired` (`HmIPW-DRAP`), `BidCoS-RF`, `BidCoS-Wired` (`HMW-LGW`), and heating groups (`VirtualDevices`).
 - **Driverless mode (experimental, tested):** Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) and a [Go PTY bridge](src/uds-pty-bridge/) so **dual-radio (`BidCoS-RF` + `HmIP-RF`)** and **HmIP-only** setups run **without host DKMS kernel modules** (`HB-RF-ETH`, `HB-RF-USB(-2)`, `HmIP-RFUSB`, or local UART like `/dev/ttyAMA0`).
-- **Deployments:** [Podman Quadlets](quadlet/) ([optional units](quadlet/optional/)) · [Docker Compose](docker-compose.yml) · [experimental private LAN pod](docs/lan-pod.md).
+- **Deployments:** [Docker Compose](docker-compose.yml) *(easy start)* · [Podman Quadlets](quadlet/) *(advanced, [optional units](quadlet/optional/))* · [experimental private LAN pod](docs/lan-pod.md).
 
 ## Images
 
@@ -33,7 +33,7 @@ All images are built from source for `amd64`, `arm64`, and `arm/v7` and signed w
 | **Standard (`piVCCU`)** | `pivccu-modules-dkms` | Mature kernel-driver path; required for `hmlangw` LAN-gateway responder mode or modules without `DualCoPro_App`. |
 | **LAN gateways / `HM-CFG-USB-2` only** | **None** | `HM-LGW`, `HMW-LGW`, `HM-CFG-USB-2`, or radioless `VirtualDevices` — see [docs/radio-modules.md](docs/radio-modules.md). |
 
-#### 1a. Create the service user and udev rules (all modes)
+#### 1a. Clone the repo, create the service user, and install udev rules (all modes)
 
 Run as `root`:
 
@@ -42,13 +42,12 @@ git clone https://github.com/rootless-stack/openccu-lite /opt/rootless-stack/ope
 R=/opt/rootless-stack/openccu-lite
 
 useradd --create-home --home-dir /srv/openccu-svc --shell /usr/sbin/nologin openccu-svc
-grep openccu-svc /etc/subuid /etc/subgid   # verify subordinate UID/GID ranges exist
-loginctl enable-linger openccu-svc
-
 install -m 0644 "$R/host/udev/60-openccu-lite-radio.rules" /etc/udev/rules.d/
 udevadm control --reload-rules
 udevadm trigger --subsystem-match=raw-uart --subsystem-match=eq3loop --subsystem-match=usb --subsystem-match=tty
 ```
+
+*(Skip the udev rules if you only use `HB-RF-ETH` or LAN gateways.)*
 
 #### 1b. Optional: Install `piVCCU` kernel drivers (Standard mode only)
 
@@ -79,11 +78,43 @@ systemctl restart "user@$(id -u openccu-svc).service" || true
 
 Only the daemons required by your radio configuration start; unused ones stay stopped.
 
-#### Option A: Podman Quadlets (Recommended)
+#### Option A: Docker Compose (Easy Start)
 
-1. Install the shared seccomp profile once as `root`:
+```sh
+cd /opt/rootless-stack/openccu-lite
+cp config/env.example .env
+# Set OPENCCU_UID, OPENCCU_GID, OPENCCU_RADIO_GID to `id openccu-svc`
+# and OPENCCU_DATA_DIR=/srv/openccu-svc/data
+
+mkdir -p /srv/openccu-svc/data && chown openccu-svc:openccu-svc /srv/openccu-svc/data
+```
+
+Start with the compose file matching your radio mode:
+
+```sh
+# Driverless dual-radio (BidCoS-RF + HmIP-RF, experimental, tested):
+BMCOND_ARGS="-E 192.0.2.50" \
+  docker compose -f docker-compose.yml -f compose.bmcond-dual.example.yml up -d
+
+# Driverless HmIP-only (experimental, tested):
+BMCOND_ARGS="-E 192.0.2.50 --start-app" \
+  docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
+
+# Standard (piVCCU kernel drivers):
+docker compose up -d
+```
+
+> **Note:** In Compose, `radio-init` stays running to keep the shared tmpfs volumes alive, and disabled daemons idle with a healthy status. After changing radio settings, run `docker compose down && docker compose up -d`.
+
+#### Option B: Rootless Podman Quadlets (Advanced)
+
+For systemd-managed user services, per-unit memory caps, and automatic Sigstore-verified updates:
+
+1. Enable lingering and install the shared seccomp profile once as `root`:
 
    ```sh
+   grep openccu-svc /etc/subuid /etc/subgid   # verify subordinate UID/GID ranges exist
+   loginctl enable-linger openccu-svc
    install -d -m 0755 /etc/containers/seccomp
    curl -fsSL https://raw.githubusercontent.com/rootless-stack/base/main/seccomp/rootless-stack.json \
      -o /etc/containers/seccomp/rootless-stack.json
@@ -116,34 +147,6 @@ Only the daemons required by your radio configuration start; unused ones stay st
    systemctl --user status 'openccu*'
    ```
 
-#### Option B: Docker Compose
-
-```sh
-cd /opt/rootless-stack/openccu-lite
-cp config/env.example .env
-# Set OPENCCU_UID, OPENCCU_GID, OPENCCU_RADIO_GID to `id openccu-svc`
-# and OPENCCU_DATA_DIR=/srv/openccu-svc/data
-
-mkdir -p /srv/openccu-svc/data && chown openccu-svc:openccu-svc /srv/openccu-svc/data
-```
-
-Start with the compose file matching your radio mode:
-
-```sh
-# Driverless dual-radio (BidCoS-RF + HmIP-RF, experimental, tested):
-BMCOND_ARGS="-E 192.0.2.50" \
-  docker compose -f docker-compose.yml -f compose.bmcond-dual.example.yml up -d
-
-# Driverless HmIP-only (experimental, tested):
-BMCOND_ARGS="-E 192.0.2.50 --start-app" \
-  docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
-
-# Standard (piVCCU kernel drivers):
-docker compose up -d
-```
-
-> **Note:** In Compose, `radio-init` stays running to keep the shared tmpfs volumes alive, and disabled daemons idle with a healthy status. After changing radio settings, run `docker compose down && docker compose up -d`.
-
 ---
 
 ### 3. Reverse Proxy & Initial Login
@@ -166,17 +169,21 @@ For **Home Assistant** (`openccu-loom`) or **CCU programs** (`openccu-logic`), s
 
 ## Updating
 
-Floating major tags (`:3`, `:0`, `:1`) receive nightly Debian security rebuilds. On Podman, enable `systemctl --user enable --now podman-auto-update.timer` as `openccu-svc` (optionally with [Sigstore/Rekor enforcement](docs/host-setup.md#enforcing-sigstore-and-rekor-image-signatures)).
+Floating major tags (`:3`, `:0`, `:1`) receive nightly Debian security rebuilds.
 
-To update unit files from git:
-
-```sh
-git -C /opt/rootless-stack/openccu-lite pull
-# As openccu-svc:
-cp /opt/rootless-stack/openccu-lite/quadlet/*.container ~/.config/containers/systemd/
-cp /opt/rootless-stack/openccu-lite/systemd/* ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user restart openccu.service
-```
+- **Docker Compose:** pull the latest compose files and images, then recreate:
+  ```sh
+  git -C /opt/rootless-stack/openccu-lite pull
+  docker compose pull && docker compose up -d   # include any -f override files you use
+  ```
+- **Podman Quadlets:** enable `systemctl --user enable --now podman-auto-update.timer` as `openccu-svc` (optionally with [Sigstore/Rekor enforcement](docs/host-setup.md#enforcing-sigstore-and-rekor-image-signatures)). To update unit files:
+  ```sh
+  git -C /opt/rootless-stack/openccu-lite pull
+  # As openccu-svc:
+  cp /opt/rootless-stack/openccu-lite/quadlet/*.container ~/.config/containers/systemd/
+  cp /opt/rootless-stack/openccu-lite/systemd/* ~/.config/systemd/user/
+  systemctl --user daemon-reload && systemctl --user restart openccu.service
+  ```
 
 ---
 

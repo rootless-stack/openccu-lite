@@ -53,7 +53,20 @@ flowchart TB
 - **Manual IP entry works for unicast:** Direct HTTP/UDP connections to an entered IP (e.g. `bmcond -E <ip>`) work from inside the pod (verified with `tests/discovery/`; live hardware soak-testing with HAP/DRAP/HM-LGW in pod mode is still pending). Use host mode if you need LAN auto-discovery or legacy XML-RPC ports.
 - **Optional `openccu-logic`:** Binds loopback only (`127.0.0.1:8301` UI, `127.0.0.1:31310` RPC), so it must run **inside** `openccu-lan.pod` — install `member.conf` into `openccu-logic.container.d/lan.conf` and uncomment `PublishPort=127.0.0.1:8301:18301` in `openccu-lan.pod` (`relay.tcl` forwards `18301 → 127.0.0.1:8301`).
 
-## Podman Quadlets
+## Docker Compose
+
+Layer `compose.lan.yml` **last** (after any `bmcond` override). Stop the previous deployment first; if Docker asks to recreate the transient `openccu-run` / `openccu-var` tmpfs volumes, allow it (persistent data under `/usr/local` is untouched):
+
+```sh
+docker compose -f docker-compose.yml down
+docker compose -f docker-compose.yml -f compose.lan.yml up -d
+# With bmcond (dual or HmIP-only):
+# docker compose -f docker-compose.yml -f compose.bmcond-dual.example.yml -f compose.lan.yml up -d
+```
+
+To roll back, run `down` with the same `-f` files, then `up -d` without `compose.lan.yml`.
+
+## Rootless Podman Quadlets
 
 Requires Podman 5.4+ and `pasta`. From the repo root as `openccu-svc`:
 
@@ -83,19 +96,6 @@ done
 rm -f "$units/openccu-lan.pod" "$units/openccu-relay.container" "$HOME/config/relay.tcl"
 systemctl --user daemon-reload && systemctl --user start openccu.service
 ```
-
-## Docker Compose
-
-Layer `compose.lan.yml` **last** (after any `bmcond` override). Stop the previous deployment first; if Docker asks to recreate the transient `openccu-run` / `openccu-var` tmpfs volumes, allow it (persistent data under `/usr/local` is untouched):
-
-```sh
-docker compose -f docker-compose.yml down
-docker compose -f docker-compose.yml -f compose.lan.yml up -d
-# With bmcond (dual or HmIP-only):
-# docker compose -f docker-compose.yml -f compose.bmcond-dual.example.yml -f compose.lan.yml up -d
-```
-
-To roll back, run `down` with the same `-f` files, then `up -d` without `compose.lan.yml`.
 
 ## Verify
 
