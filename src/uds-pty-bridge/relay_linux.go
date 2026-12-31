@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	stallTimeout = 2 * time.Second
-	pollInterval = 100 * time.Millisecond
+	stallTimeout    = 2 * time.Second
+	deliveryTimeout = 10 * time.Second
+	pollInterval    = 100 * time.Millisecond
 )
 
 type endpoint struct {
@@ -19,14 +20,16 @@ type endpoint struct {
 	buf      [4096]byte
 	pending  []byte
 	deadline time.Time
+	expires  time.Time
 }
 
 func transient(err error) bool { return err == unix.EINTR || err == unix.EAGAIN }
 
 // Each endpoint owns one outbound block. Pause reads from its peer
 // until that block is delivered, independently of the reverse direction.
-func relay(ctx context.Context, master, socket int) error {
-	ends := [2]endpoint{{fd: master, name: "PTY"}, {fd: socket, name: "socket"}}
+func (s *session) relay(ctx context.Context, master int) error {
+	nextCheck := time.Now().Add(time.Second)
+	ends := [2]endpoint{{fd: master, name: "PTY"}, {fd: s.fd, name: "socket"}}
 	var fds [2]unix.PollFd
 	for ctx.Err() == nil {
 		for i := range ends {
@@ -53,6 +56,15 @@ func relay(ctx context.Context, master, socket int) error {
 			}
 			return fmt.Errorf("poll: %w", err)
 		}
+		// Revalidate the path on traffic and once a second during idle.
+		// Leave an already hung-up stream to drain its final bytes.
+		events := fds[1].Revents
+		if events&unix.POLLHUP == 0 && (events != 0 || time.Now().After(nextCheck)) {
+			if err := s.verify(); err != nil {
+				return err
+			}
+			nextCheck = time.Now().Add(time.Second)
+		}
 		for i, f := range fds {
 			e, peer := &ends[i], &ends[1-i]
 			err := e.transfer(f.Revents, peer)
@@ -78,7 +90,9 @@ func (e *endpoint) transfer(events int16, peer *endpoint) error {
 		switch {
 		case n > 0:
 			peer.pending = peer.buf[:n]
-			peer.deadline = time.Now().Add(stallTimeout)
+			now := time.Now()
+			peer.deadline = now.Add(stallTimeout)
+			peer.expires = now.Add(deliveryTimeout)
 		case err == nil:
 			return unix.ECONNRESET
 		case !transient(err):
@@ -106,6 +120,9 @@ func (e *endpoint) transfer(events int16, peer *endpoint) error {
 		}
 		e.pending = e.pending[n:]
 		e.deadline = time.Now().Add(stallTimeout)
+		if e.deadline.After(e.expires) {
+			e.deadline = e.expires
+		}
 	}
 	return nil
 }

@@ -31,7 +31,7 @@ stop_radio() {
 start_radio_helper() {
   radio_pty=$1
   shift
-  rm -f "$radio_pty"
+  rm -f "$radio_pty" "$radio_pty.connected"
   "$@" &
   HELPER_PID=$!
   trap stop_radio EXIT
@@ -65,8 +65,17 @@ start_bridge() {
   # Engine restores clients independently. Wait before Java opens its PTY
   # and starts its initial request timeout.
   trap 'exit 0' TERM INT
-  until [ -S /var/bmcond/mmd_bidcos.sock ] && [ -S /var/bmcond/mmd_hmip.sock ]; do sleep 1; done
-  start_radio_helper "$RADIO_RUN_DIR/$1" /usr/bin/uds-pty-bridge "/var/bmcond/$1.sock" "$RADIO_RUN_DIR/$1"
+  socket="/var/bmcond/$1.sock"
+  i=0
+  until [ -S "$socket" ]; do
+    if [ "$i" -ge 30 ]; then
+      echo "Timed out waiting for $socket" >&2
+      exit 1
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  start_radio_helper "$RADIO_RUN_DIR/$1" /usr/bin/uds-pty-bridge "$socket" "$RADIO_RUN_DIR/$1"
 }
 
 run_radio() {
@@ -76,7 +85,19 @@ run_radio() {
   "$@" &
   DAEMON_PID=$!
   echo "$DAEMON_PID" >"$RADIO_RUN_DIR/daemon.pid"
+  disconnected=0
   while kill -0 "$DAEMON_PID" 2>/dev/null && kill -0 "$HELPER_PID" 2>/dev/null; do
+    # Compose does not restart unhealthy containers. Bound the time a
+    # running daemon can leave its PTY unopened, including after a close.
+    if [ -n "$BMCOND_DUAL" ] && [ ! -f "$radio_pty.connected" ]; then
+      disconnected=$((disconnected + 1))
+      if [ "$disconnected" -gt 120 ]; then
+        echo "No active bridge session for $radio_pty in 120 seconds" >&2
+        exit 1
+      fi
+    else
+      disconnected=0
+    fi
     sleep 1 &
     wait $! || true
   done

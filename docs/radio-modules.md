@@ -189,10 +189,21 @@ private PTY under `/tmp/radio`. No client shares the backend's devpts mount.
 The upstream external-plan flag `multimacd_uds` remains set for the UI and
 runtime configuration. The actual `multimacd` service stays disabled.
 
-A radio reset leaves the client connections in place. If bmcond exits,
-socket EOF terminates both client sessions. Their supervisors exit with
-failure so the container manager can start fresh clients and restore rfd
-settings. Check both radio interfaces and a real command on each protocol
-after a restart. Socket readiness alone cannot demonstrate radio delivery.
+The shared backend passes its startup probe when at least one of its two
+socket paths exists and appears as a listening stream in Linux
+`/proc/net/unix`. The probe never connects. Check the two clients separately
+to confirm both ports are usable. Each launcher waits up to 30 seconds for
+its own socket path, then the [bridge](../src/uds-pty-bridge/) allows up to
+30 seconds to connect once the daemon opens the PTY. The client probe
+requires live processes, a matching bridge session PID and daemon readiness.
+If a daemon leaves its PTY disconnected for 120 seconds, the supervisor
+fails so Compose and Quadlet can start it again.
+
+A backend disconnect, observed socket replacement or blocked write beyond
+the bridge limits fails the affected client session. The supervisor exits
+with failure so the container manager starts a fresh client. A quiet
+connection remains valid. A radio reset that preserves the socket and a
+backend that silently accepts commands are invisible to transport checks.
+Check both radio interfaces and a real command on each after a restart.
 To roll back, stop the stack, remove the dual override or optional unit and
 its drop-ins, restore the previous radio configuration and start the stack.

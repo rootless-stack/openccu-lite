@@ -48,7 +48,7 @@ func TestPartialWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := payload(1024 * 1024)
-	e := endpoint{fd: fds[0], pending: data}
+	e := endpoint{fd: fds[0], pending: data, expires: time.Now().Add(deliveryTimeout)}
 	if err = e.transfer(unix.POLLOUT, &endpoint{}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,5 +61,16 @@ func TestPartialWrite(t *testing.T) {
 	}
 	if e.deadline != before {
 		t.Fatal("blocked write extended deadline")
+	}
+	// Simulate slow progress close to the hard delivery deadline.
+	if _, err = unix.Read(fds[1], data); err != nil {
+		t.Fatal(err)
+	}
+	e.expires = time.Now().Add(stallTimeout / 2)
+	if err = e.transfer(unix.POLLOUT, &endpoint{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.deadline != e.expires {
+		t.Fatal("partial write extended absolute deadline")
 	}
 }

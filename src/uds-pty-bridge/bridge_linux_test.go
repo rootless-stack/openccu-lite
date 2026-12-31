@@ -121,8 +121,10 @@ func (f *fixture) wait(code int) {
 	if got := f.cmd.ProcessState.ExitCode(); got != code {
 		f.t.Fatalf("exit %d, want %d", got, code)
 	}
-	if _, err := os.Lstat(f.link); !errors.Is(err, os.ErrNotExist) {
-		f.t.Fatalf("stale link: %v", err)
+	for _, file := range []string{f.link, f.link + ".connected"} {
+		if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
+			f.t.Fatalf("stale %s: %v", file, err)
+		}
 	}
 }
 
@@ -236,5 +238,30 @@ func TestTermination(t *testing.T) {
 			}
 			f.wait(0)
 		})
+	}
+}
+
+// Exercise multiple buffer boundaries in each direction at the same time.
+func TestConcurrentDuplex(t *testing.T) {
+	f := start(t, true)
+	p := f.open()
+	c := f.accept()
+	a, b := payload(512*1024+17), payload(512*1024+31)
+	for i := range b {
+		b[i] ^= 0xa5
+	}
+	done := make(chan error, 2)
+	write := func(w io.Writer, data []byte) {
+		_, err := io.Copy(w, bytes.NewReader(data))
+		done <- err
+	}
+	go write(p, a)
+	go write(c, b)
+	expect(t, c, a)
+	expect(t, p, b)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
