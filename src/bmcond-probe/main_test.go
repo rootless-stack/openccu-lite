@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -85,7 +87,7 @@ func TestProbe(t *testing.T) {
 				exchange{2, 1, []byte{6, 1, 0x3f, 0x0a, 0x15}})
 			serve(t, dir, "bidcos", exchange{1, 16, append([]byte{4, 7, 0, 1}, tc.rf...)})
 			var out bytes.Buffer
-			if err := run(dir, time.Now().Add(time.Second), &out); err != nil {
+			if err := run(dir, t.TempDir(), time.Now().Add(time.Second), &out); err != nil {
 				t.Fatal(err)
 			}
 			var got identity
@@ -106,7 +108,7 @@ func TestNoPartialIdentity(t *testing.T) {
 		serve(t, dir, "hmip", exchange{0xfe, 4, reply})
 		serve(t, dir, "bidcos")
 		var out bytes.Buffer
-		if err := run(dir, time.Now().Add(time.Second), &out); err == nil || out.Len() != 0 {
+		if err := run(dir, t.TempDir(), time.Now().Add(time.Second), &out); err == nil || out.Len() != 0 {
 			t.Errorf("reply %x: %v %q", reply, err, out.String())
 		}
 	}
@@ -122,7 +124,51 @@ func TestSilentPorts(t *testing.T) {
 		defer l.Close()
 	}
 	var out bytes.Buffer
-	if err := run(dir, time.Now().Add(100*time.Millisecond), &out); err == nil || out.Len() != 0 {
+	if err := run(dir, t.TempDir(), time.Now().Add(100*time.Millisecond), &out); err == nil || out.Len() != 0 {
 		t.Fatalf("timeout: %v %q", err, out.String())
+	}
+}
+
+func TestIdentityGuard(t *testing.T) {
+	const old = "3014F711A000040000000A02"
+	const next = "3014F711A000040000000A03"
+	root := t.TempDir()
+	pin := filepath.Join(root, "var/lib/occulite/hmip-module.json")
+	ap := filepath.Join(root, "etc/config/crRFD/data", old+".ap")
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkIdentity(root, next, ""); err != nil {
+		t.Fatal(err)
+	}
+	write(ap, "")
+	for _, source := range []string{"restored", "pinned"} {
+		if source == "pinned" {
+			write(pin, `{"sgtin":"`+old+`"}`)
+			if err := os.Remove(ap); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := checkIdentity(root, old, ""); err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range []string{"", old, "yes"} {
+			if err := checkIdentity(root, next, value); !errors.Is(err, errReplacement) {
+				t.Errorf("%s: %v", source, err)
+			}
+		}
+		if err := checkIdentity(root, next, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(pin, "{}")
+	if err := checkIdentity(root, next, next); err == nil {
+		t.Fatal("accepted corrupt pin")
 	}
 }

@@ -12,6 +12,8 @@ if [ -z "${BMCOND_DUAL}" ] && [ ! -e /run/occulite/radio/rfd.enabled ]; then
   exit 0
 fi
 
+wait_for_radio
+
 if [ -r /run/occulite/radio/rfd.env ]; then
   while IFS='=' read -r k v; do
     case "$k" in

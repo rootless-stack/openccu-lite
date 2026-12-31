@@ -237,15 +237,14 @@ func probe(dir string, deadline time.Time) (identity, error) {
 	return id, nil
 }
 
-func run(dir string, deadline time.Time, out io.Writer) error {
+func run(dir, root string, deadline time.Time, out io.Writer) error {
 	// Docker Engine may restore radio-init before bmcond, ignoring depends_on.
 	for {
-		end := time.Now().Add(12 * time.Second)
-		if deadline.Before(end) {
-			end = deadline
-		}
-		id, err := probe(dir, end)
+		id, err := probe(dir, deadline)
 		if err == nil {
+			if err := checkIdentity(root, id.SGTIN, os.Getenv("BMCOND_ACCEPT_SGTIN")); err != nil {
+				return err
+			}
 			return json.NewEncoder(out).Encode(id)
 		}
 		if time.Until(deadline) <= time.Second {
@@ -256,8 +255,11 @@ func run(dir string, deadline time.Time, out io.Writer) error {
 }
 
 func main() {
-	if err := run("/var/bmcond", time.Now().Add(90*time.Second), os.Stdout); err != nil {
+	if err := run("/var/bmcond", "/usr/local", time.Now().Add(8*time.Second), os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "bmcond-probe:", err)
+		if errors.Is(err, errReplacement) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }

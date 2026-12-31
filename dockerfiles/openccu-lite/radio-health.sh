@@ -18,6 +18,10 @@ case "$1" in
   hmipserver) port=mmd_hmip ;;
   *) exit 2 ;;
 esac
+# Intentionally idle clients must survive until the planner releases them.
+if [ -e /tmp/radio/waiting ] && [ -e /run/occulite/radio/bmcond.pending ]; then
+  exit 0
+fi
 pid=$(cat /tmp/radio/daemon.pid)
 helper=$(cat /tmp/radio/helper.pid)
 kill -0 "$pid"

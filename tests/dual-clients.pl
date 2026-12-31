@@ -55,30 +55,93 @@ sub module {
     }
 }
 
+sub launch {
+    my ($service) = @_;
+    my $pid = fork() // die $!;
+    return $pid if $pid;
+    exec "./compose-start.sh", "/usr/libexec/openccu-lite/run-$service.sh" or die $!;
+}
+
+sub await_file {
+    my ($path) = @_;
+    for (1..30) {
+        return if -e $path;
+        sleep 1;
+    }
+    die "timed out waiting for $path";
+}
+
+sub stop_service {
+    my ($pid) = @_;
+    kill 'TERM', $pid;
+    waitpid($pid, 0);
+}
+
 {
+    alarm 100;
+    my $run = "/run/occulite/radio";
+    my $ready = "/run/occulite/compose-ready";
+    my $planner = launch("radio-init");
+    await_file($ready);
+    die "missing fallback plan" unless -s "$run/plan.json" && -e "$run/bmcond.pending";
+    die "radio released without identity" if -e "$run/bmcond.enabled" || -s "/etc/config/ids";
+    my $ui = launch("occulited");
+    system("curl", "-fsS", "--retry", "5", "--retry-connrefused", "--retry-delay", "1",
+           "-o", "/dev/null", "http://127.0.0.1:8183/api/meta/v1/version") == 0 or die "UI unavailable";
+    for my $service (qw(rfd hmipserver)) {
+        my $client = launch($service);
+        await_file("/tmp/radio/waiting");
+        system("./radio-health.sh", $service) == 0 or die "$service not parked";
+        die "$service claimed a port" if -e "/tmp/radio/helper.pid";
+        stop_service($client);
+        unlink "/tmp/radio/waiting";
+    }
+    print "UI ready with both radio daemons parked\n";
+
     my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1) or die $!;
     local $ENV{BMCOND_ARGS} = "-N 127.0.0.1:" . $server->sockport;
     my $sim = fork() // die $!;
     if (!$sim) { module($server); exit 0 }
     close $server;
-    my $backend = fork() // die $!;
-    if (!$backend) {
-        # Docker Engine may start the planner first after a reboot.
-        sleep 1;
-        exec "./compose-start.sh", "/usr/libexec/openccu-lite/run-bmcond.sh" or die $!;
-    }
+    my $backend = launch("bmcond");
     delete $ENV{BMCOND_ARGS};
-    for (1..2) {
-        system("timeout", "25", "./run-radio-init.sh") == 0 or die "radio-init failed: $?";
+    await_file("$run/bmcond.enabled");
+    for (1..5) {
+        last unless -e "$run/bmcond.pending";
+        sleep 1;
     }
-    kill 'TERM', $backend;
-    waitpid($backend, 0);
+    die "planner did not recover" if -e "$run/bmcond.pending";
+    system("curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8183/api/meta/v1/version") == 0
+        or die "UI down after recovery";
+    stop_service($ui);
+    stop_service($planner);
+
+    # A full restart with a different saved module must wait for consent.
+    my $pin = "/usr/local/var/lib/occulite/hmip-module.json";
+    system("mkdir", "-p", "/usr/local/var/lib/occulite") == 0 or die;
+    open my $fh, ">", $pin or die $!;
+    print $fh '{"sgtin":"3014F711A000040000000A03"}';
+    close $fh;
+    die "stale readiness" if -e $ready;
+    $planner = launch("radio-init");
+    await_file($ready);
+    system("grep", "-q", "awaiting confirmation", "$run/bmcond.pending") == 0 or die "exchange not blocked";
+    system("grep", "-q", "00000A03", $pin) == 0 or die "pin overwritten";
+    die "unapproved release" if -e "$run/bmcond.enabled";
+    stop_service($planner);
+    local $ENV{BMCOND_ACCEPT_SGTIN} = "3014F711A000040000000A02";
+    $planner = launch("radio-init");
+    await_file($ready);
+    die "exchange approval ignored" unless -e "$run/bmcond.enabled";
+    stop_service($planner);
+    stop_service($backend);
+    alarm 0;
     waitpid($sim, 0);
     die "radio simulator failed" if $?;
     for my $name (qw(mmd_bidcos mmd_hmip)) {
         unlink "/var/bmcond/$name.sock" if -S "/var/bmcond/$name.sock";
     }
-    print "bmcond identity probed twice before client startup\n";
+    print "late hardware recovered and replacement approval verified\n";
 }
 
 sub listener {
@@ -112,11 +175,17 @@ my $restart = 0;
 for my $service (qw(rfd hmipserver hmipserver)) {
     my $name = $service eq "rfd" ? "mmd_bidcos" : "mmd_hmip";
     my $path = "/var/bmcond/$name.sock";
+    # Exercise the wait-to-active transition with the same supervisor PID.
+    my $pending = "/run/occulite/radio/bmcond.pending";
+    system("touch", $pending) == 0 or die $!;
     my $pid = fork();
     defined $pid or die "fork: $!";
     if (!$pid) {
         exec "./run-$service.sh" or die "exec: $!";
     }
+    await_file("/tmp/radio/waiting");
+    die "$service claimed a port early" if -l "/tmp/radio/$name";
+    unlink $pending or die $!;
     # Reproduce the original six-second outage before HMIPServer starts.
     sleep 6 if $service eq "hmipserver" && $restart++;
     my $port = listener($path);
