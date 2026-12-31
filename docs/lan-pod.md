@@ -31,7 +31,7 @@ flowchart TB
 - `occulited`, `hmipserver`, `rfd`, and `hs485d` share a private loopback namespace (`pasta` in Podman; a dedicated bridge owned by `lan` in Compose).
 - Caddy listens on private port 8080 and streams requests to loopback `127.0.0.1:8183`. It owns the Compose namespace independently of API restarts. The Podman pod owns its namespace. Each daemon retains its own container and health checks.
 - Quadlets publish only `127.0.0.1:8183` by default. Keep this binding local. The inner proxy trusts forwarded headers from the host through the private pasta gateway. Compose publishes `127.0.0.1:8080` and only trusts loopback by default. For a TLS frontend set `OPENCCU_TRUSTED_PROXIES` to its exact source IP as seen by Caddy. Do not attach unrelated containers to the bridge.
-- The optional host Caddy, Loom, hmlangw and radio-init (host MAC for radio identity) retain host networking.
+- The optional host Caddy, Loom, dual-radio bmcond (Unix sockets only), hmlangw and radio-init (host MAC for radio identity) retain host networking.
 
 ## Radio Connections
 
@@ -41,8 +41,10 @@ flowchart TB
     Serial["UART"] ---|serial| BM
     Ethernet["HB-RF-ETH"] ---|UDP| BM
     BM ---|Direct PTY| Direct["hmipserver · HmIP only"]
+    BM ---|Unix sockets + Go PTY bridge| Dual["rfd + hmipserver · Dual radio"]
 ```
 
+- **Driverless dual-radio:** runs `openccu-bmcond` serving Unix sockets to `rfd` and `hmipserver` via private PTY bridges (see [docs/radio-modules.md](radio-modules.md#dual-radio-bidcos-rf--hmip-rf)).
 - **Driverless HmIP-only:** runs `bmcond` inside `openccu-hmipserver`.
 - **Standard (`piVCCU`):** uses `/dev/raw-uart*` and `/dev/eq3loop` device nodes. In `HMLGW` mode, `hmlangw` pairs with `multimacd` while `rfd`, `hmipserver`, and `hs485d` stay off.
 

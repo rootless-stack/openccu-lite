@@ -8,7 +8,7 @@
 Rootless, multi-arch (`amd64`, `arm64`, `arm/v7`) container stack for [openccu-lite](https://git.openccu-lite.de/openccu-lite/openccu-lite) — Homematic & Homematic IP without ReGaHSS, running unprivileged with read-only root filesystems, zero Linux capabilities, and no `--privileged`.
 
 - **Protocols:** `HmIP-RF`, `HmIP-Wired` (`HmIPW-DRAP`), `BidCoS-RF`, `BidCoS-Wired` (`HMW-LGW`), and heating groups (`VirtualDevices`).
-- **Driverless HmIP (experimental):** [bmcond](https://github.com/tostmann/bmcond) connects HMIPServer to a radio without host DKMS modules.
+- **Driverless mode (experimental):** Bundles [tostmann/bmcond](https://github.com/tostmann/bmcond) and a [Go PTY bridge](src/uds-pty-bridge/) so **dual-radio (`BidCoS-RF` + `HmIP-RF`)** and **HmIP-only** setups run **without host DKMS kernel modules** (`HB-RF-ETH`, `HB-RF-USB(-2)`, `HmIP-RFUSB`, or local UART like `/dev/ttyAMA0`).
 - **Deployments:** [Docker Compose](docker-compose.yml) *(standard)* · [Podman Quadlets](quadlet/) *(advanced, [optional units](quadlet/optional/))* · [private LAN pod](docs/lan-pod.md).
 
 ## Images
@@ -30,9 +30,11 @@ All images are built from source for `amd64`, `arm64`, and `arm/v7` and signed w
 
 | Mode | Host DKMS? | Best for |
 | --- | --- | --- |
-| **Driverless (`bmcond`)** *(experimental)* | **None** | HmIP-only installations on stock kernels, Raspberry Pi 5 and NAS hosts. |
-| **Kernel drivers (`piVCCU`)** | `pivccu-modules-dkms` | BidCoS-RF, mixed BidCoS-RF and HmIP-RF, or the `hmlangw` responder. |
+| **Driverless (`bmcond`)** *(experimental\*)* | **None** | Stock kernels, Raspberry Pi 5, NAS/Docker hosts, immutable Linux. Supports **dual-radio (`BidCoS-RF` + `HmIP-RF`)** on `DualCoPro_App` modules and **HmIP-only**. |
+| **Kernel drivers (`piVCCU`)** | `pivccu-modules-dkms` | Mature kernel-driver path; required for `hmlangw` LAN-gateway responder mode or modules without `DualCoPro_App`. |
 | **LAN gateways / `HM-CFG-USB-2` only** | **None** | `HM-LGW`, `HMW-LGW`, `HM-CFG-USB-2`, or radioless `VirtualDevices` — see [docs/radio-modules.md](docs/radio-modules.md). |
+
+*\*Hardware-tested so far in dual-radio mode with `HM-MOD-RPI-PCB` on Raspberry Pi GPIO (`/dev/ttyAMA0`) and `HB-RF-USB`. Reports on `HB-RF-USB-2`, `HB-RF-ETH`, `HmIP-RFUSB`, and `RPI-RF-MOD` are welcome.*
 
 #### 1a. Clone the repo, create the service user, and install udev rules (all modes)
 
@@ -93,6 +95,10 @@ mkdir -p /srv/openccu-svc/data && chown openccu-svc:openccu-svc /srv/openccu-svc
 Compose uses a private bridge by default. For LAN auto-discovery or host RPC, append `-f compose.host.yml` last, before `up` (see [networking](docs/lan-pod.md)). Choose the file for your radio mode.
 
 ```sh
+# Driverless dual-radio (BidCoS-RF + HmIP-RF, experimental):
+BMCOND_ARGS="-E 192.0.2.50" \
+  docker compose -f docker-compose.yml -f compose.bmcond-dual.example.yml up -d
+
 # Driverless HmIP-only (experimental):
 BMCOND_ARGS="-E 192.0.2.50 --start-app" \
   docker compose -f docker-compose.yml -f compose.bmcond.example.yml up -d
@@ -141,8 +147,9 @@ For systemd-managed user services, per-unit memory caps, and automatic Sigstore-
    done
    ```
 
-3. **For driverless HmIP:** install the drop-ins and set `BMCOND_ARGS` for your adapter as described in [radio modules](docs/radio-modules.md).
+3. **If using Driverless (`bmcond`):** install the backend unit and drop-ins before starting (set `BMCOND_ARGS` for your adapter, e.g. `-E 192.0.2.50`, `-U 10c4:8c07`, `-U 1b1f:c020`, or `-t /dev/ttyAMA0` — full details in [docs/radio-modules.md](docs/radio-modules.md#driverless-mode-via-bmcond-no-host-dkms--experimental)):
 
+   - **Dual-radio (`BidCoS-RF` + `HmIP-RF`):** copy `quadlet/optional/openccu-bmcond.container` and the three `*-dual.conf.example` drop-ins into `openccu-{radio-init,rfd,hmipserver}.container.d/dual.conf`.
    - **HmIP-only:** copy `openccu-radio-init-radioless.conf.example` into `openccu-{radio-init,rfd}.container.d/radioless.conf` and `openccu-hmipserver-bmcond.conf.example` into `openccu-hmipserver.container.d/bmcond.conf`.
 
 4. Enable and start:
@@ -219,7 +226,7 @@ Floating major tags (`:3`, `:0`, `:1`) receive nightly Debian security rebuilds.
 
 | Guide | Contents |
 | --- | --- |
-| **[docs/radio-modules.md](docs/radio-modules.md)** | Driverless `bmcond` setup (HmIP-only), hardware matrix, multi-radio, `HB-RF-ETH`, `HM-CFG-USB-2`, LAN gateways, `hmlangw` |
+| **[docs/radio-modules.md](docs/radio-modules.md)** | Driverless `bmcond` setup (dual-radio & HmIP-only), hardware matrix, multi-radio, `HB-RF-ETH`, `HM-CFG-USB-2`, LAN gateways, `hmlangw` |
 | **[docs/home-assistant.md](docs/home-assistant.md)** | Optional Caddy proxy, `openccu-loom`, `openccu-logic`, and Home Assistant (`homematicip_local`) setup |
 | **[docs/host-setup.md](docs/host-setup.md)** | Host firewall ports (`ufw` / `nftables`), Raspberry Pi GPIO UART, UEFI Secure Boot, non-APT distros, Sigstore/Rekor verification |
 | **[docs/migration.md](docs/migration.md)** | Migrating from OpenCCU / RaspberryMatic / CCU3 (`.sbk` or `/usr/local`), HmIP adapter exchange, HA / Node-RED / ioBroker, rollback |
