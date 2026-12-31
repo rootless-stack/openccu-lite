@@ -13,9 +13,7 @@ ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
 
-FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS occulited-builder
-
-ARG OCCULITED_VERSION
+FROM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-builder
 
 # hadolint ignore=DL3018
 RUN addgroup -g 1001 build && \
@@ -23,11 +21,14 @@ RUN addgroup -g 1001 build && \
     apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
+FROM go-builder AS occulited-builder
+ARG OCCULITED_VERSION
+# occulited commits the embedded UI alongside its Go source.
 COPY --chown=build:build vendor/occulited /src
 
 USER build
 WORKDIR /src
-RUN CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go \
+RUN export CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go && \
     go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
       -o /out/occulited ./cmd/occulited && \
@@ -68,29 +69,43 @@ COPY --chown=build:build vendor/openccu-lite /src/openccu-lite
 USER build
 WORKDIR /src
 
-# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect)
+# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
 #    and tclrega.so (clean-room session check shim for Tcl addons)
-RUN gcc -O2 -fPIC -shared -Wall -Werror -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
-    gcc -O2 -fPIC -shared -Wall -Wextra -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    gcc -O2 -fPIC -shared -Wall -Werror ${EXTRA_LDFLAGS} -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
+    gcc -O2 -fPIC -shared -Wall -Wextra ${EXTRA_LDFLAGS} -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
 
 # 2. detect_radio_module (from vendor/pivccu)
-RUN make -C /src/pivccu/detect_radio_module \
-      CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread" && \
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -C /src/pivccu/detect_radio_module \
+      CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread ${EXTRA_LDFLAGS}" && \
     install -m 0755 /src/pivccu/detect_radio_module/detect_radio_module /out/bin/detect_radio_module
 
 # 3. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher, from vendor/hmcfgusb)
-RUN make -C /src/hmcfgusb CC=gcc \
-      CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" flash-hmcfgusb && \
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -C /src/hmcfgusb CC=gcc \
+      CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" LDFLAGS="${EXTRA_LDFLAGS}" flash-hmcfgusb && \
     install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
 
-# 3b. bmcond (optional driverless userspace HmIP transport, from vendor/bmcond)
-RUN make -C /src/bmcond concentrator && \
+# 3b. bmcond (optional driverless radio transport, from vendor/bmcond)
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -C /src/bmcond LDFLAGS="${EXTRA_LDFLAGS}" concentrator && \
     install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator
 
 # 4. openccu-lite overlay files, backup scripts, coprocessor firmware & hmlangw
-RUN make -C /src/openccu-lite/buildroot-external/package/hmlangw \
-      CXX=g++ CXXFLAGS="-O2 -Wall -pipe" hmlangw && \
-    install -m 0755 /src/openccu-lite/buildroot-external/package/hmlangw/hmlangw /out/bin/hmlangw && \
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -C /src/openccu-lite/buildroot-external/package/hmlangw \
+      CXX=g++ CXXFLAGS="-O2 -Wall -pipe" hmlangw.o hmframe.o && \
+    g++ ${EXTRA_LDFLAGS} -o /out/bin/hmlangw \
+      /src/openccu-lite/buildroot-external/package/hmlangw/hmlangw.o \
+      /src/openccu-lite/buildroot-external/package/hmlangw/hmframe.o \
+      -lpthread && \
+    chmod 0755 /out/bin/hmlangw && \
     mkdir -p /out/overlay/etc/config_templates /out/overlay/opt/HMServer/pages \
       /out/overlay/bin /out/overlay/firmware && \
     cp /src/openccu-lite/buildroot-external/overlay/lite/etc/hmipserver.default \
@@ -114,16 +129,21 @@ RUN make -C /src/openccu-lite/buildroot-external/package/hmlangw \
 # 5. OpenCCU-Base: all radio daemons, Tcl modules, device types, HMServer/HMIPServer JARs
 RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
       https://git.openccu-lite.de/openccu-lite/OpenCCU-Base.git /src/openccu-base && \
+    /src/openccu-lite/buildroot-external/board/lite/hmip-clients-guard.sh /src/openccu-base && \
     python3 /src/openccu-lite/buildroot-external/package/openccu-base/scripts/prune_source.py \
       /src/openccu-lite/buildroot-external/package/openccu-base/openccu-base-paths.txt \
       /src/openccu-base && \
     ARCH_TRIPLET="$(gcc -dumpmachine)" && \
+    EXTRA_LDFLAGS="" && \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
     mkdir -p /out/rootfs/firmware && \
     cp -a /src/openccu-base/firmware/. /out/rootfs/firmware/ && \
     /src/openccu-lite/buildroot-external/package/openccu-base/rootfs-patches/stage_lite_www.sh \
       /src/openccu-base /out/rootfs /usr/bin/tclsh8.6 /usr/bin/python3 && \
     cmake -S /src/openccu-base -B /src/openccu-base/build \
       -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_EXE_LINKER_FLAGS="${EXTRA_LDFLAGS}" \
+      -DCMAKE_SHARED_LINKER_FLAGS="${EXTRA_LDFLAGS}" \
       -DDEPLOY_TO_REPO=OFF \
       -DBUILD_DEFAULT_COMPONENTS=OFF \
       -DBUILD_TCL_MODULES=ON \
@@ -152,7 +172,23 @@ RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
       *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;; \
     esac && \
     python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); open(sys.argv[3], "wb").write(z.read(sys.argv[2]))' \
-      /out/rootfs/opt/HMServer/HMIPServer.jar "${NRJAVA_ENTRY}" /out/lib/libNRJavaSerial.so
+      /out/rootfs/opt/HMServer/HMIPServer.jar "${NRJAVA_ENTRY}" /out/lib/libNRJavaSerial.so && \
+    if [ "$(uname -m)" = "aarch64" ]; then \
+      find /out/bin /out/lib /out/rootfs/bin /out/rootfs/lib /out/rootfs/usr/lib/tcl8.2/homematic \
+        -type f -exec sh -eu -c ' \
+          for elf do \
+            aligns=$(readelf -lW "$elf" 2>/dev/null | awk '\''$1 == "LOAD" { print $NF }'\''); \
+            [ -n "$aligns" ] || continue; \
+            min_align=65536; \
+            if [ "$elf" = "/out/lib/libNRJavaSerial.so" ]; then min_align=16384; fi; \
+            for a in $aligns; do \
+              if [ "$((a))" -lt "$min_align" ]; then \
+                echo "ERROR: $elf PT_LOAD alignment $a < $min_align (breaks 16 KiB page kernels like Pi 5)" >&2; \
+                exit 1; \
+              fi; \
+            done; \
+          done' _ {} +; \
+    fi
 
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
@@ -227,7 +263,7 @@ COPY --from=native-builder /out/overlay/bin/ /bin/
 
 COPY dockerfiles/openccu-lite/HMServer.conf /etc/HMServer.conf
 COPY dockerfiles/openccu-lite/reboot-shim.sh /sbin/reboot
-COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh /usr/libexec/openccu-lite/compose-start.sh
+COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh /usr/libexec/openccu-lite/
 COPY dockerfiles/openccu-lite/run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
 COPY dockerfiles/openccu-lite/run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
 COPY dockerfiles/openccu-lite/run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh
@@ -237,7 +273,8 @@ COPY dockerfiles/openccu-lite/run-hmlangw.sh /usr/libexec/openccu-lite/run-hmlan
 COPY dockerfiles/openccu-lite/run-occulited.sh /usr/libexec/openccu-lite/run-occulited.sh
 
 RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
-    mkdir -p /usr/lib/tcl8.6 && \
+    mkdir -p /usr/lib/tcl8.6 /boot && \
+    ln -s /VERSION /boot/VERSION && \
     ln -snf /usr/lib/tcltk/homematic /usr/lib/tcl8.6/homematic && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
     ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \

@@ -138,6 +138,11 @@ load /lib/tclrpc.so
 load /lib/tclrega.so
 package require HomeMatic
 EOF
+    if grep -Eq "^[[:space:]]*Legacy\.RemoveUnreachableClients[[:space:]]*=" /etc/config_templates/crRFD.conf; then
+        echo "/etc/config_templates/crRFD.conf must not set Legacy.RemoveUnreachableClients" >&2
+        exit 1
+    fi
+
 '
 
 # 3. Radioless end-to-end smoke test under read-only + DropCapability=ALL
