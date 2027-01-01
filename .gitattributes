@@ -1,0 +1,2 @@
+# Preserve upstream line endings and unified diff context prefixes verbatim.
+dockerfiles/openccu-lite/patches/*.patch -text -whitespace

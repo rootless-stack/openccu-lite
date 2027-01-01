@@ -21,14 +21,28 @@ RUN addgroup -g 1001 build && \
     apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS occulited-ui
+RUN apk add --no-cache patch && install -d -o node -g node /src
+WORKDIR /src
+USER node
+COPY --chown=node:node vendor/occulited/ui/package*.json ./ui/
+RUN npm ci --prefix ui
+COPY --chown=node:node vendor/occulited ./
+COPY dockerfiles/openccu-lite/patches/container-mode.patch /tmp/container-mode.patch
+RUN patch -p1 < /tmp/container-mode.patch && \
+    cd ui && npm test && rm -rf ../internal/ui/dist/assets && \
+    ./node_modules/.bin/vite build --mode container && node scripts/starting-page.mjs
+
 FROM go-builder AS occulited-builder
 USER build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
 COPY --chown=build:build vendor/occulited/go.mod vendor/occulited/go.sum ./
 RUN go mod download
-# occulited commits the embedded UI alongside its Go source.
 COPY --chown=build:build vendor/occulited ./
+COPY --from=occulited-ui --chown=build:build /src/internal/httpapi/ ./internal/httpapi/
+RUN rm -rf internal/ui/dist
+COPY --from=occulited-ui --chown=build:build /src/internal/ui/dist/ ./internal/ui/dist/
 RUN cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
     cp catalog/catalog.json /out/catalog/catalog.json
 ARG OCCULITED_VERSION
