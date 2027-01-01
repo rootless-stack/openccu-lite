@@ -6,7 +6,19 @@
 #
 # See docs/radio-modules.md for USB/HB-RF/radioless device overrides.
 
+x-logging: &logging
+  driver: fluentd
+  options:
+    fluentd-address: "127.0.0.1:${OPENCCU_LOG_PORT:-24224}"
+    fluentd-async: "true"
+    fluentd-buffer-limit: "256"
+    fluentd-sub-second-precision: "true"
+    labels: com.docker.compose.service
+    mode: non-blocking
+    max-buffer-size: 256k
+
 x-common: &common
+  logging: *logging
   image: "${OPENCCU_IMAGE:-ghcr.io/rootless-stack/openccu-lite:3}"
   restart: unless-stopped
   entrypoint: ["/usr/libexec/openccu-lite/compose-start.sh"]
@@ -38,10 +50,32 @@ x-run: &run
 
 networks:
   lan: {}
+  logging: {}
 
 services:
+  # Docker's daemon forwards events over host loopback. Keep the collector
+  # independent of radio startup and its own diagnostics on the local driver.
+  log-collector:
+    image: "${OPENCCU_IMAGE:-ghcr.io/rootless-stack/openccu-lite:3}"
+    command: ["/usr/bin/log-collector"]
+    logging: {driver: local}
+    restart: unless-stopped
+    user: "${OPENCCU_UID:-1000}:${OPENCCU_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [logging]
+    ports:
+      - "127.0.0.1:${OPENCCU_LOG_PORT:-24224}:24224"
+    volumes:
+      - type: volume
+        source: openccu-logs
+        target: /run/openccu-logs
+        volume: {nocopy: true}
+
   # Own the namespace independently of occulited and the radio processes.
   lan:
+    logging: *logging
     image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     networks: [lan]
     environment:
@@ -227,6 +261,11 @@ services:
     volumes:
       - "${OPENCCU_DATA_DIR:-./data}:/usr/local"
       - *run
+      - type: volume
+        source: openccu-logs
+        target: /run/openccu-logs
+        read_only: true
+        volume: {nocopy: true}
       - *var
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=32m
@@ -239,6 +278,11 @@ services:
       start_period: 30s
 
 volumes:
+  openccu-logs:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=${OPENCCU_UID:-1000},gid=${OPENCCU_GID:-1000},mode=0700,size=4m,noexec,nosuid,nodev"
   openccu-run:
     driver_opts:
       type: tmpfs

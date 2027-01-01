@@ -3,6 +3,7 @@
 # vendor/openccu-loom.
 *
 !dockerfiles/openccu-lite/**
+!src/log-collector/**
 !vendor/occulited/**
 !vendor/openccu-lite/**
 !vendor/pivccu/detect_radio_module/**

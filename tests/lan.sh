@@ -29,7 +29,7 @@ check_compose() {
             all(["occulited","rfd","hmipserver","hs485d"][];
                 $s[.].network_mode == "service:lan") and
             ($s["radio-init"].network_mode == "host") and
-            ([$s[].ports[]? | [.host_ip,.published,.target]] == [["127.0.0.1","8080",8080]]) and
+            ([$s[].ports[]? | [.host_ip,.published,.target]] | sort) == ([["127.0.0.1","8080",8080],["127.0.0.1","24224",24224]] | sort) and
             all($s[].volumes[]? | select(.type == "volume"); .volume.nocopy == true)
         ' >/dev/null
 }

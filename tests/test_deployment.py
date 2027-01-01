@@ -95,13 +95,20 @@ class Deployment(unittest.TestCase):
                 services = config["services"]
                 for volume in ("openccu-run", "openccu-var"):
                     self.assertEqual(config["volumes"][volume]["driver_opts"]["type"], "tmpfs")
+                collector = services["log-collector"]
+                self.assertEqual(collector["logging"]["driver"], "local")
+                self.assertEqual(collector["ports"][0]["host_ip"], "127.0.0.1")
+                for name, service in services.items():
+                    if name != "log-collector":
+                        self.assertEqual(service["logging"]["driver"], "fluentd")
+                        self.assertEqual(service["logging"]["options"]["fluentd-async"], "true")
                 generated = units(bmcond, lan)
                 # The LAN relay is checked by tests/lan.sh. Driverless Compose
                 # omits units that systemd skips via radio-plan conditions.
                 if lan:
                     generated.pop("lan-pod")
                 omitted = {"multimacd", "hmlangw"} if bmcond else set()
-                self.assertEqual(services.keys() - {"lan"}, generated.keys() - omitted)
+                self.assertEqual(services.keys() - {"lan", "log-collector"}, generated.keys() - omitted)
                 for name, unit in generated.items():
                     with self.subTest(bmcond=bmcond, lan=lan, service=name):
                         if name not in ("radio-init", "occulited"):
@@ -144,6 +151,7 @@ class Deployment(unittest.TestCase):
         self.assertCountEqual(options("--device"), [f"{d['source']}:{d['target']}" for d in service.get("devices", [])])
         self.assertCountEqual(map(tmpfs, options("--tmpfs")), map(tmpfs, service["tmpfs"]))
         sources = {
+            "openccu-logs": "%t/openccu-lite/logs",
             "openccu-run": "%t/openccu-lite/run",
             "openccu-var": "%t/openccu-lite/var",
         }
@@ -163,7 +171,7 @@ class Deployment(unittest.TestCase):
         self.assertCountEqual(options("--log-opt"), ["path=%t/openccu-lite/logs/%N.log", "max-size=256kb"])
         self.assertIn("/usr/bin/install -d -m 0700 %t/openccu-lite/logs", values(unit, "ExecStartPre"))
         if name == "occulited":
-            mounts.append("%t/openccu-lite/logs:/run/openccu-logs:ro,z")
+            self.assertIn("%t/openccu-lite/logs:/run/openccu-logs:ro,z", mounts)
         self.assertCountEqual(options("-v"), mounts)
         if name == "multimacd":
             for limit in ("nofile", "rtprio"):

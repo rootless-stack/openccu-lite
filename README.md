@@ -155,13 +155,6 @@ For systemd-managed user services, per-unit memory caps, and automatic Sigstore-
 
 ---
 
-The OpenCCU UI's **System → Log** page shows stdout and stderr from the stack's
-Quadlets, including installed add-ons. Each container writes a log capped at
-256 KiB under the service user's runtime directory. The UI refreshes every
-five seconds and can download the retained entries. Use `podman logs openccu-<service>`
-for container output and `journalctl --user -u openccu-<service>` for systemd
-unit events. For Docker Compose, use `docker compose logs`.
-
 ### 3. Reverse Proxy & Initial Login
 
 Compose publishes Caddy on `127.0.0.1:8080`. Set `OPENCCU_HTTP_BIND=<trusted-LAN-IP>:8080` for direct HTTP or use a TLS reverse proxy. With Compose, change the upstream below to `127.0.0.1:8080`. Host mode and Quadlets use `127.0.0.1:8183`.
@@ -181,6 +174,26 @@ Open the UI in your browser to create the admin account and accept the HMSL 2.0 
 For **Home Assistant** (`openccu-loom`) or **CCU programs** (`openccu-logic`), see [docs/home-assistant.md](docs/home-assistant.md).
 
 ---
+
+## Stack logs
+
+**System → Log** shows the stack's recent stdout and stderr. Select a unit
+to filter by service, enable auto refresh to poll every five seconds, or
+download the matching entries. The directory is temporary and each file
+is cleared when the next record would exceed 256 KiB.
+
+- **Docker Compose** uses Docker Engine's Fluentd logging driver. The daemon
+  connects to the bundled collector on `127.0.0.1:24224`. Set `OPENCCU_LOG_PORT`
+  in `.env` if that port is occupied. The collector runs from the core image
+  and writes to a 4 MiB tmpfs volume. Delivery is asynchronous and can drop
+  messages during outages or overload. Use `docker compose logs` for CLI access.
+- **Podman Quadlets** write CRI files directly with the `k8s-file` driver.
+  Use `podman logs openccu-rfd` for container output and
+  `journalctl --user -u openccu-rfd` for systemd events.
+
+Deploy the matching image and service definitions together. The UI reads
+the directory through a read-only mount. Only services in this stack feed
+the collector. Treat the loopback receiver as local, unauthenticated input.
 
 ## Updating
 

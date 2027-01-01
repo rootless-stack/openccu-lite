@@ -21,6 +21,20 @@ RUN addgroup -g 1001 build && \
     apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
+FROM go-builder AS log-builder
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+COPY --chown=build:build src/log-collector/go.mod src/log-collector/go.sum ./
+RUN go mod download
+COPY --chown=build:build src/log-collector/ ./
+RUN go test -mod=readonly ./...
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+      go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/log-collector .
+
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS occulited-ui
 # hadolint ignore=DL3018
 RUN apk add --no-cache patch && install -d -o node -g node /src
@@ -30,11 +44,11 @@ COPY --chown=node:node vendor/occulited/ui/package*.json ./ui/
 RUN npm ci --prefix ui
 COPY --chown=node:node vendor/occulited ./
 COPY dockerfiles/openccu-lite/patches/ /tmp/patches/
-RUN patch -p1 < /tmp/patches/container-mode.patch && \
+RUN patch -p1 < /tmp/patches/container-log.patch && \
+    patch -p1 < /tmp/patches/container-mode.patch && \
     patch -p1 < /tmp/patches/homematic-manager.patch && \
     patch -p1 < /tmp/patches/logic-addon.patch && \
-    patch -p1 < /tmp/patches/container-host.patch && \
-    patch -p1 < /tmp/patches/container-log.patch
+    patch -p1 < /tmp/patches/container-host.patch
 WORKDIR /src/ui
 RUN npm test && rm -rf ../internal/ui/dist/assets && \
     ./node_modules/.bin/vite build --mode container && node scripts/starting-page.mjs
@@ -58,7 +72,7 @@ ARG OCCULITED_VERSION
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
-RUN go test -run '^TestContainerLog$' ./internal/system
+RUN go test -run '^TestFileLog$' ./internal/system
 RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
       go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
@@ -286,6 +300,7 @@ RUN apt-get update && \
       "${BASE_VERSION}" "${LITE_VERSION}" >/VERSION
 
 # occulited binary and bundled addon catalog
+COPY --from=log-builder /out/log-collector /usr/bin/log-collector
 COPY --from=occulited-builder /out/occulited /usr/bin/occulited
 COPY --from=occulited-builder /out/catalog/catalog.json /etc/occulite/catalog.json
 

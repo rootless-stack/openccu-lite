@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - dockerfiles/**
+      - src/log-collector/**
       - vendor/**
       - .gitmodules
       - tests/validate.sh
@@ -21,6 +22,7 @@ on:
   pull_request:
     paths:
       - dockerfiles/**
+      - src/log-collector/**
       - vendor/**
       - .gitmodules
       - tests/validate.sh
@@ -132,7 +134,7 @@ jobs:
                     lite=true; loom=true; logic=true; hmm=true ;;
                   tests/*-smoke.sh|tests/container-browser.mjs|tests/test_candidate_images.py|tests/pull-candidate-images.sh|docker-compose.yml|compose.host.yml|compose.hmm.yml|compose.logic.yml|quadlet/lan/*)
                     addons=true ;;
-                  dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
+                  src/log-collector/*|dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
                     lite=true ;;
                   dockerfiles/openccu-loom/*|vendor/openccu-loom|vendor/openccu-loom/*)
                     loom=true ;;
@@ -391,6 +393,8 @@ jobs:
         run: |
           printf '%s\n' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           tests/pull-candidate-images.sh
+      - name: Check Compose log forwarding and downloads
+        run: tests/compose-logs-smoke.sh "$LITE_IMAGE"
       - name: Check add-on API access, program import and backup restore
         run: |
           tests/logic-smoke.sh "$LITE_IMAGE" "$LOGIC_IMAGE"

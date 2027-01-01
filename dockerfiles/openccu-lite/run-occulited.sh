@@ -38,4 +38,5 @@ exec /usr/bin/occulited \
   --config "${CONFIG_PATH}" \
   --listen "${LISTEN_ADDR}" \
   --session-dir "${SESSION_DIR}" \
+  --log-directory /run/openccu-logs \
   --log text
