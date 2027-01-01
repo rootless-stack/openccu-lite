@@ -5,7 +5,7 @@
 !dockerfiles/openccu-lite/**
 !vendor/occulited/**
 !vendor/openccu-lite/**
-!vendor/pivccu/**
+!vendor/pivccu/detect_radio_module/**
 !vendor/hmcfgusb/**
 !vendor/bmcond/**
 **/.git
