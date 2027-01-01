@@ -13,6 +13,7 @@ on:
       - compose.host.yml
       - dockerfiles/**
       - src/uds-pty-bridge/**
+      - src/bmcond-probe/**
       - tests/**
       - docs/radio-modules.md
       - vendor/**
@@ -27,6 +28,7 @@ on:
       - compose.host.yml
       - dockerfiles/**
       - src/uds-pty-bridge/**
+      - src/bmcond-probe/**
       - tests/**
       - docs/radio-modules.md
       - vendor/**
@@ -46,7 +48,7 @@ jobs:
   go-bridge:
     strategy:
       matrix:
-        tool: [uds-pty-bridge]
+        tool: [uds-pty-bridge, bmcond-probe]
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

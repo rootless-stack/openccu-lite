@@ -21,6 +21,22 @@ RUN addgroup -g 1001 build && \
     apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
+FROM go-builder AS bridge-builder
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+COPY --chown=build:build src/uds-pty-bridge/go.mod src/uds-pty-bridge/go.sum ./
+RUN go mod download
+COPY --chown=build:build src/uds-pty-bridge/ ./
+RUN go build -mod=readonly -trimpath -ldflags "-s -w" -o /tmp/uds-pty-bridge-test . && \
+    BRIDGE_BIN=/tmp/uds-pty-bridge-test go test -mod=readonly -count=1 ./... && \
+    rm -f /tmp/uds-pty-bridge-test
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+      go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/uds-pty-bridge .
+
 FROM go-builder AS log-builder
 USER build
 WORKDIR /src
@@ -34,6 +50,18 @@ ARG TARGETARCH
 ARG TARGETVARIANT
 RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
       go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/log-collector .
+
+FROM go-builder AS probe-builder
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+COPY --chown=build:build src/bmcond-probe/ ./
+RUN go test -mod=readonly ./...
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+      go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/bmcond-probe .
 
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS occulited-ui
 # hadolint ignore=DL3018
@@ -65,7 +93,8 @@ COPY --from=occulited-ui --chown=build:build /src/internal/system/ ./internal/sy
 COPY --from=occulited-ui --chown=build:build /src/internal/httpapi/ ./internal/httpapi/
 RUN rm -rf internal/ui/dist
 COPY --from=occulited-ui --chown=build:build /src/internal/ui/dist/ ./internal/ui/dist/
-RUN cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
+RUN go test -run '^TestExternal' ./internal/radio && \
+    cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
     cp catalog/catalog.json /out/catalog/catalog.json
 ARG OCCULITED_VERSION
 ARG TARGETOS
@@ -310,6 +339,8 @@ COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
 COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
+COPY --from=probe-builder /out/bmcond-probe /usr/bin/bmcond-probe
+COPY --from=bridge-builder /out/uds-pty-bridge /usr/bin/uds-pty-bridge
 COPY --from=openccu-base-builder /out/bin/hmlangw /bin/hmlangw
 
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
@@ -348,7 +379,7 @@ RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
     ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \
     ldconfig && \
-    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /sbin/reboot \
+    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /usr/bin/uds-pty-bridge /sbin/reboot \
       /bin/detect_radio_module /bin/hmlangw \
       /bin/multimacd /bin/rfd /bin/hs485d /bin/hs485dLoader \
       /bin/eq3configcmd /bin/crypttool /bin/SetInterfaceClock \
