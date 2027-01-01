@@ -18,7 +18,7 @@ All images are built from source for `amd64`, `arm64`, and `arm/v7` and signed w
 | Image | Tags | Role |
 | --- | --- | --- |
 | [`ghcr.io/rootless-stack/openccu-lite`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-lite) | `:3`, `:3.0`, `:3.0.3` | Core stack (`radio-init`, `bmcond`, `multimacd`, `rfd`, `hmipserver`, `hs485d`, `hmlangw`, `occulited`) |
-| [`ghcr.io/rootless-stack/openccu-loom`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-loom) | `:0`, `:0.126`, `:0.126.0` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge for Home Assistant, MQTT, REST/WS, MCP, Matter |
+| [`ghcr.io/rootless-stack/openccu-loom`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-loom) | `:0`, `:0.131`, `:0.131.0` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge for Home Assistant, MQTT, REST/WS, MCP, Matter |
 | [`ghcr.io/rootless-stack/openccu-hmm`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-hmm) | `:4.0.1` | Optional [Homematic Manager](docs/home-assistant.md#homematic-manager) for device setup and direct links |
 | [`ghcr.io/rootless-stack/openccu-logic`](https://github.com/rootless-stack/openccu-lite/pkgs/container/openccu-logic) | `:1`, `:1.0.0-rc.0` | Optional [Logic](https://git.openccu-lite.de/openccu-lite/lite-addon-logic) engine for CCU programs & system variables |
 

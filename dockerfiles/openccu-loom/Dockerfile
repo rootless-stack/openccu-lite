@@ -4,7 +4,7 @@
 #
 # All third-party downloads and builds run as an unprivileged build user.
 
-ARG LOOM_VERSION=0.126.0
+ARG LOOM_VERSION=0.131.0
 
 # --- Stage 1: build the Svelte SPA natively from vendor/openccu-loom --------
 FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS spa

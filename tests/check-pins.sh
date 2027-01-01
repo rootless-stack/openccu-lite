@@ -59,7 +59,13 @@ check_eq BASE_VERSION         "$(arg_val "$df_lite" BASE_VERSION)"         "$bas
 check_eq OPENCCU_BASE_VERSION "$(arg_val "$df_lite" OPENCCU_BASE_VERSION)" "$base_tag"
 check_tag_at_head PIVCCU_SUBMODULE "$repo/vendor/pivccu"           "$want_pivccu"
 check_eq HMCFGUSB_SUBMODULE   "$hmcfgusb_commit"                           "$want_hmcfgusb"
-check_tag_at_head LOOM_VERSION     "$repo/vendor/openccu-loom"     "v$(arg_val "$df_loom" LOOM_VERSION)"
+loom_ver=$(arg_val "$df_loom" LOOM_VERSION)
+check_tag_at_head LOOM_VERSION "$repo/vendor/openccu-loom" "v$loom_ver"
+# Literal Markdown code spans.
+# shellcheck disable=SC2016
+loom_tags=$(printf '`:%s`, `:%s`, `:%s`' "${loom_ver%%.*}" "${loom_ver%.*}" "$loom_ver")
+loom_doc=$(awk -F ' *[|] *' '/^[|].*ghcr[.]io\/rootless-stack\/openccu-loom/ {print $3}' "$repo/README.md")
+check_eq LOOM_DOC_TAGS "$loom_doc" "$loom_tags"
 check_tag_at_head LOGIC_VERSION    "$repo/vendor/lite-addon-logic" "v$(arg_val "$df_logic" LOGIC_VERSION)"
 
 # bmcond builds its version from version.txt and uses unprefixed release tags.

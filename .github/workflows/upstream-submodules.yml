@@ -23,22 +23,33 @@ jobs:
         id: sync
         run: |
           set -euo pipefail
-          lite_tag=$(git -C vendor/openccu-lite ls-remote --tags --refs origin 'v*' \
-            | awk '{print $2}' | sed 's|^refs/tags/||' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          if [ -z "${lite_tag}" ]; then
-            echo "ERROR: could not resolve latest stable tag on vendor/openccu-lite" >&2
-            exit 1
-          fi
+          latest_stable_tag() {
+            git -C "$1" ls-remote --tags --refs origin 'v*' \
+              | sed -nE 's|^.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' \
+              | sort -V | tail -n 1
+          }
+
+          loom_tag=$(latest_stable_tag vendor/openccu-loom)
+          : "${loom_tag:?No stable openccu-loom tag found}"
+          git -C vendor/openccu-loom fetch --depth 1 origin tag "$loom_tag"
+          git -C vendor/openccu-loom checkout -q --detach "refs/tags/$loom_tag"
+          loom_ver=${loom_tag#v}
+          sed -i "s/^ARG LOOM_VERSION=.*/ARG LOOM_VERSION=$loom_ver/" dockerfiles/openccu-loom/Dockerfile
+          # Literal Markdown code spans.
+          # shellcheck disable=SC2016
+          loom_tags=$(printf '`:%s`, `:%s`, `:%s`' "${loom_ver%%.*}" "${loom_ver%.*}" "$loom_ver")
+          sed -i -E "s~^([|][^|]*ghcr[.]io/rootless-stack/openccu-loom[^|]*[|])[^|]+[|]~\\1 $loom_tags |~" README.md
+
+          lite_tag=$(latest_stable_tag vendor/openccu-lite)
+          : "${lite_tag:?No stable openccu-lite tag found}"
           git -C vendor/openccu-lite fetch --depth 1 origin "tag" "${lite_tag}"
           git -C vendor/openccu-lite checkout -q "${lite_tag}"
 
           if git -C vendor/occulited ls-remote --exit-code --tags --refs origin "refs/tags/${lite_tag}" >/dev/null 2>&1; then
             occ_tag="${lite_tag}"
           else
-            occ_tag=$(git -C vendor/occulited ls-remote --tags --refs origin 'v*' \
-              | awk '{print $2}' | sed 's|^refs/tags/||' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            occ_tag=$(latest_stable_tag vendor/occulited)
+            : "${occ_tag:?No stable occulited tag found}"
           fi
           git -C vendor/occulited fetch --depth 1 origin "tag" "${occ_tag}"
           git -C vendor/occulited checkout -q "${occ_tag}"
@@ -84,6 +95,7 @@ jobs:
             {
               echo "changed=true"
               echo "bmcond_ver=$bmcond_tag"
+              echo "loom_ver=$loom_ver"
               echo "lite_ver=$lite_ver"
             } >> "$GITHUB_OUTPUT"
           else
@@ -95,6 +107,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BMCOND_VER: ${{ steps.sync.outputs.bmcond_ver }}
+          LOOM_VER: ${{ steps.sync.outputs.loom_ver }}
           LITE_VER: ${{ steps.sync.outputs.lite_ver }}
         run: |
           branch="chore/upstream-sync"
@@ -102,9 +115,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$branch"
           git add vendor/openccu-lite vendor/occulited vendor/pivccu vendor/hmcfgusb vendor/bmcond \
+            vendor/openccu-loom dockerfiles/openccu-loom/Dockerfile README.md \
             dockerfiles/openccu-lite/Dockerfile docs/radio-modules.md
-          title="chore(deps): sync openccu-lite $LITE_VER and bmcond $BMCOND_VER"
-          body="Update openccu-lite, occulited and their build pins, plus bmcond and its documented release."
+          title="chore(deps): sync openccu-lite $LITE_VER, Loom $LOOM_VER and bmcond $BMCOND_VER"
+          body="Update openccu-lite, openccu-loom, occulited and their build pins, plus bmcond and its documented release."
           git commit -m "chore(deps): sync upstream releases"
           git fetch origin "$branch" 2>/dev/null || true
           git push --force-with-lease origin "$branch"
