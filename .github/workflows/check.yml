@@ -74,5 +74,7 @@ jobs:
           persist-credentials: false
       - name: Verify Dockerfile pins, submodule tags and documented versions
         run: ./tests/check-pins.sh
+      - name: Verify integration image selection
+        run: python3 tests/test_candidate_images.py
       - name: ShellCheck wrapper and test scripts
         run: shellcheck dockerfiles/openccu-lite/*.sh tests/*.sh

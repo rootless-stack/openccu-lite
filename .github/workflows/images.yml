@@ -8,6 +8,15 @@ on:
       - vendor/**
       - .gitmodules
       - tests/validate.sh
+      - tests/*-smoke.sh
+      - tests/container-browser.mjs
+      - tests/test_candidate_images.py
+      - tests/pull-candidate-images.sh
+      - docker-compose.yml
+      - compose.host.yml
+      - compose.hmm.yml
+      - compose.logic.yml
+      - quadlet/lan/**
       - .github/workflows/images.yml
   pull_request:
     paths:
@@ -15,6 +24,15 @@ on:
       - vendor/**
       - .gitmodules
       - tests/validate.sh
+      - tests/*-smoke.sh
+      - tests/container-browser.mjs
+      - tests/test_candidate_images.py
+      - tests/pull-candidate-images.sh
+      - docker-compose.yml
+      - compose.host.yml
+      - compose.hmm.yml
+      - compose.logic.yml
+      - quadlet/lan/**
       - .github/workflows/images.yml
   # Nightly cold rebuild: picks up Debian/Alpine security fixes. Promote
   # publishes only when the image content changed.
@@ -23,7 +41,7 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: Which image(s) to rebuild
+        description: Which images to build, or run integration against releases
         type: choice
         default: all
         options:
@@ -32,6 +50,7 @@ on:
           - openccu-loom
           - openccu-logic
           - openccu-hmm
+          - integration-only
       no-cache:
         description: Rebuild cold, like the nightly run (an urgent package fix)
         type: boolean
@@ -60,6 +79,7 @@ jobs:
       loom: ${{ steps.detect.outputs.loom }}
       logic: ${{ steps.detect.outputs.logic }}
       hmm: ${{ steps.detect.outputs.hmm }}
+      addons: ${{ steps.detect.outputs.addons }}
       lite_tags: ${{ steps.tags.outputs.lite_tags }}
       loom_tags: ${{ steps.tags.outputs.loom_tags }}
       logic_tags: ${{ steps.tags.outputs.logic_tags }}
@@ -83,6 +103,7 @@ jobs:
           loom=false
           logic=false
           hmm=false
+          addons=false
 
           if [ "$EVENT_NAME" = "schedule" ]; then
             lite=true; loom=true; logic=true; hmm=true
@@ -93,6 +114,7 @@ jobs:
               openccu-loom)  loom=true ;;
               openccu-logic) logic=true ;;
               openccu-hmm) hmm=true ;;
+              integration-only) addons=true ;;
             esac
           else
             if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
@@ -108,6 +130,8 @@ jobs:
                 case "$f" in
                   .github/workflows/images.yml|tests/validate.sh|.gitmodules)
                     lite=true; loom=true; logic=true; hmm=true ;;
+                  tests/*-smoke.sh|tests/container-browser.mjs|tests/test_candidate_images.py|tests/pull-candidate-images.sh|docker-compose.yml|compose.host.yml|compose.hmm.yml|compose.logic.yml|quadlet/lan/*)
+                    addons=true ;;
                   dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
                     lite=true ;;
                   dockerfiles/openccu-loom/*|vendor/openccu-loom|vendor/openccu-loom/*)
@@ -120,9 +144,12 @@ jobs:
             fi
           fi
 
-          printf 'hmm=%s\n' "$hmm" >> "$GITHUB_OUTPUT"
+          if [ "$lite" = true ] || [ "$hmm" = true ] || [ "$logic" = true ]; then
+            addons=true
+          fi
+          printf 'hmm=%s\naddons=%s\n' "$hmm" "$addons" >> "$GITHUB_OUTPUT"
           printf 'lite=%s\nloom=%s\nlogic=%s\n' "$lite" "$loom" "$logic" >> "$GITHUB_OUTPUT"
-          echo "Build plan: openccu-lite=${lite}, openccu-loom=${loom}, openccu-logic=${logic}"
+          echo "Build plan: openccu-lite=${lite}, openccu-loom=${loom}, openccu-logic=${logic}, openccu-hmm=${hmm}, integration=${addons}"
 
       - name: Derive release and floating tags from Dockerfiles
         id: tags
@@ -182,7 +209,7 @@ jobs:
       packages: write
 
   promote:
-    needs: [plan, build]
+    needs: [plan, build, integration]
     if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.lite == 'true' }}
     strategy:
       fail-fast: false
@@ -260,7 +287,7 @@ jobs:
       packages: write
 
   promote-logic:
-    needs: [plan, build-logic]
+    needs: [plan, build-logic, integration]
     if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.logic == 'true' }}
     strategy:
       fail-fast: false
@@ -299,7 +326,7 @@ jobs:
       packages: write
 
   promote-hmm:
-    needs: [plan, build-hmm]
+    needs: [plan, build-hmm, integration]
     if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.hmm == 'true' }}
     strategy:
       fail-fast: false
@@ -317,3 +344,60 @@ jobs:
       contents: read
       packages: write
       id-token: write
+
+  integration:
+    needs: [plan, build, build-logic, build-hmm]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.addons == 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          (needs.plan.outputs.lite != 'true' || needs.build.result == 'success') &&
+          (needs.plan.outputs.logic != 'true' || needs.build-logic.result == 'success') &&
+          (needs.plan.outputs.hmm != 'true' || needs.build-hmm.result == 'success') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.lite == 'true'
+        with:
+          name: candidate-openccu-lite
+          path: ${{ runner.temp }}/candidates/openccu-lite
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.logic == 'true'
+        with:
+          name: candidate-openccu-logic
+          path: ${{ runner.temp }}/candidates/openccu-logic
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.hmm == 'true'
+        with:
+          name: candidate-openccu-hmm
+          path: ${{ runner.temp }}/candidates/openccu-hmm
+      - name: Pull candidates and unchanged release images
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_DIR: ${{ runner.temp }}/candidates
+          LITE_BUILT: ${{ needs.plan.outputs.lite }}
+          LOGIC_BUILT: ${{ needs.plan.outputs.logic }}
+          HMM_BUILT: ${{ needs.plan.outputs.hmm }}
+          LITE_CANDIDATE: ${{ needs.build.outputs.candidate }}
+          LOGIC_CANDIDATE: ${{ needs.build-logic.outputs.candidate }}
+          HMM_CANDIDATE: ${{ needs.build-hmm.outputs.candidate }}
+        run: |
+          printf '%s\n' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          tests/pull-candidate-images.sh
+      - name: Check add-on API access, program import and backup restore
+        run: |
+          tests/logic-smoke.sh "$LITE_IMAGE" "$LOGIC_IMAGE"
+          tests/hmm-smoke.sh "$LITE_IMAGE" "$HMM_IMAGE"
+      - name: Check browser navigation and HTTPS WebSocket access
+        run: |
+          npm ci --prefix vendor/occulited/ui
+          vendor/occulited/ui/node_modules/.bin/playwright install --with-deps chromium
+          PLAYWRIGHT_MODULE="$PWD/vendor/occulited/ui/node_modules/playwright/index.mjs" \
+            tests/browser-smoke.sh "$LITE_IMAGE" "$HMM_IMAGE"

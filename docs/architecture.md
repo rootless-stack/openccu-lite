@@ -55,6 +55,12 @@ Logic keeps its program and variable data in its own persistent volume.
 
 ## Deployment Contract Tests
 
+The image workflow builds each changed image once. The add-on integration
+job pulls the candidates by their recorded GHCR digests and uses the
+published Compose images for unchanged components. Integration must pass
+before the core, Logic, or Manager candidate can be promoted. The
+`integration-only` workflow option tests the published stack without a build.
+
 CI verifies Quadlet and Compose parity across default and HmIP-only `bmcond` setups (each with and without the private LAN pod). Run locally without hardware:
 
 ```sh
