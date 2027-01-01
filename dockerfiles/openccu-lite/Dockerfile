@@ -198,40 +198,42 @@ RUN git clone --depth 1 --branch "${OPENCCU_BASE_VERSION}" \
 
 FROM native-base AS native-builder
 
-COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
-COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
-COPY --chown=build:build vendor/pivccu /src/pivccu
-COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
-COPY --chown=build:build vendor/bmcond /src/bmcond
-
 USER build
 WORKDIR /src
 
-# 1. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
+# Interleave COPY + RUN from least- to most-frequently changing so bmcond or
+# occulited bumps keep detect_radio_module and flash-hmcfgusb cached.
+
+# 1. detect_radio_module (from vendor/pivccu)
+COPY --chown=build:build vendor/pivccu/detect_radio_module /src/pivccu/detect_radio_module
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -j"$(nproc)" -C /src/pivccu/detect_radio_module \
+      CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread ${EXTRA_LDFLAGS}" && \
+    install -m 0755 /src/pivccu/detect_radio_module/detect_radio_module /out/bin/detect_radio_module
+
+# 2. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher, from vendor/hmcfgusb)
+COPY --chown=build:build vendor/hmcfgusb /src/hmcfgusb
+RUN EXTRA_LDFLAGS=""; \
+    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
+    make -j"$(nproc)" -C /src/hmcfgusb CC=gcc \
+      CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" LDFLAGS="${EXTRA_LDFLAGS}" flash-hmcfgusb && \
+    install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
+
+# 3. libbindlo.so (loopback bind() + 127.0.0.1:80->8183 connect() redirect),
 #    and tclrega.so (clean-room session check shim for Tcl addons)
+COPY --chown=build:build dockerfiles/openccu-lite/bindlo.c /src/bindlo.c
+COPY --from=occulited-builder --chown=build:build /out/tclrega /src/tclrega
 RUN EXTRA_LDFLAGS=""; \
     if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
     gcc -O2 -fPIC -shared -Wall -Werror ${EXTRA_LDFLAGS} -o /out/lib/libbindlo.so /src/bindlo.c -ldl && \
     gcc -O2 -fPIC -shared -Wall -Wextra ${EXTRA_LDFLAGS} -I/usr/include/tcl8.6 -o /out/lib/tclrega.so /src/tclrega/tclrega.c
 
-# 2. detect_radio_module (from vendor/pivccu)
-RUN EXTRA_LDFLAGS=""; \
-    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
-    make -C /src/pivccu/detect_radio_module \
-      CXX=g++ CXXFLAGS="-O2 -Wall -pthread" LDFLAGS="-pthread ${EXTRA_LDFLAGS}" && \
-    install -m 0755 /src/pivccu/detect_radio_module/detect_radio_module /out/bin/detect_radio_module
-
-# 3. flash-hmcfgusb (HM-CFG-USB-2 firmware flasher, from vendor/hmcfgusb)
-RUN EXTRA_LDFLAGS=""; \
-    if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
-    make -C /src/hmcfgusb CC=gcc \
-      CFLAGS="-O2 -Wall -I/usr/include/libusb-1.0" LDFLAGS="${EXTRA_LDFLAGS}" flash-hmcfgusb && \
-    install -m 0755 /src/hmcfgusb/flash-hmcfgusb /out/bin/flash-hmcfgusb
-
 # 4. bmcond (optional driverless radio transport, from vendor/bmcond)
+COPY --chown=build:build vendor/bmcond /src/bmcond
 RUN EXTRA_LDFLAGS=""; \
     if [ "$(uname -m)" = "aarch64" ]; then EXTRA_LDFLAGS="-Wl,-z,max-page-size=65536"; fi && \
-    make -C /src/bmcond LDFLAGS="${EXTRA_LDFLAGS}" concentrator && \
+    make -j"$(nproc)" -C /src/bmcond LDFLAGS="${EXTRA_LDFLAGS}" concentrator && \
     install -m 0755 /src/bmcond/bin/busmatic-concentrator /out/bin/busmatic-concentrator && \
     if [ "$(uname -m)" = "aarch64" ]; then \
       find /out/bin /out/lib -type f -exec sh -eu -c ' \

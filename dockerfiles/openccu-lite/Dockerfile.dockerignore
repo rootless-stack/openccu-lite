@@ -10,7 +10,7 @@
 !src/uds-pty-bridge/go.sum
 !vendor/occulited/**
 !vendor/openccu-lite/**
-!vendor/pivccu/**
+!vendor/pivccu/detect_radio_module/**
 !vendor/hmcfgusb/**
 !vendor/bmcond/**
 **/.git
