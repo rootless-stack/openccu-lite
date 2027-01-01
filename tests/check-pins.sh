@@ -2,6 +2,10 @@
 # Verify Dockerfile pins, vendored release tags and the documented bmcond version.
 set -eu
 
+# Clear git hook environment variables so `git -C <submodule>` resolves the
+# submodule repository rather than the parent repo during pre-commit.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
+
 repo=$(cd "$(dirname "$0")/.." && pwd)
 df_lite="$repo/dockerfiles/openccu-lite/Dockerfile"
 df_loom="$repo/dockerfiles/openccu-loom/Dockerfile"
