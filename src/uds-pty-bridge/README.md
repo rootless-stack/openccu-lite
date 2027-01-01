@@ -16,8 +16,18 @@ uds-pty-bridge /var/bmcond/mmd_hmip.sock /tmp/radio/mmd_hmip
 - Opening the slave starts a backend connection. A missing or busy listener
   gets up to 30 seconds to become available. An observed close during this
   wait discards queued commands from that client.
+- The socket path must continue to name the same filesystem object. The
+  bridge compares device and inode across connect, on socket traffic and
+  about once a second while idle. An observed removal or replacement
+  fails the session. A filesystem check cannot be atomic with a stream
+  write, so this detects changes without promising delivery to a peer.
+- While connected, `<pty-symlink-path>.connected` contains the bridge PID.
+  The launcher cleans up both names before starting a new process.
 - Each direction has one 4096-byte buffer. A blocked destination leaves the
-  reverse path available. Two seconds without write progress fails the session.
+  reverse path available. Each pending block has a two-second stall limit
+  and a ten-second total write limit, including partial writes. Idle
+  connections have no traffic deadline. A successful write can mean only
+  that the kernel accepted the bytes.
 - A PTY hangup closes the socket and resets the terminal for the next open.
   Clients must allow the hangup to be observed between sessions.
 - Backend EOF gives the client up to two seconds to read the final buffered
