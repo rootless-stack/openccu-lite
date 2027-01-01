@@ -50,7 +50,7 @@ flowchart TB
 
 - **No LAN auto-discovery:** Outbound mDNS (`UDP 5353` for HB-RF-ETH) and eQ-3 discovery (`UDP 43439` for HM-LGW / HmIP-HAP) leave the `pasta` pod, but unicast replies are not routed back. **Find** and **LAN devices → Scan** return empty.
 - **Manual IP entry works for unicast:** Direct HTTP/UDP connections to an entered IP (e.g. `bmcond -E <ip>`) work from inside the pod (verified with `tests/discovery/`; live hardware soak-testing with HAP/DRAP/HM-LGW in pod mode is still pending). Use host mode if you need LAN auto-discovery or legacy XML-RPC ports.
-- **Optional `openccu-logic`:** Binds loopback only (`127.0.0.1:8301` UI, `127.0.0.1:31310` RPC), so it must run **inside** `openccu-lan.pod` — install `member.conf` into `openccu-logic.container.d/lan.conf` and uncomment `PublishPort=127.0.0.1:8301:18301` in `openccu-lan.pod` (Caddy forwards `18301 → 127.0.0.1:8301`).
+- **Optional `openccu-logic`:** Join the shared pod with `member.conf`. OpenCCU proxies access from **Add-ons** and publishes the Logic RPC interface through lite-rpc. See [the Logic setup](home-assistant.md#part-5--optional-logic-engine-openccu-logic).
 
 ## Docker Compose
 

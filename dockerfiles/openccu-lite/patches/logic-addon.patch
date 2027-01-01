@@ -1,0 +1,330 @@
+--- a/cmd/occulited/main.go
++++ b/cmd/occulited/main.go
+@@ -677,6 +677,9 @@
+ 	// occulited task 169: the interfaces addons provide, from the record, before the first poll;
+ 	// they are no radios - the radio health poll, the key change and the log levels leave them out
+ 	root.LoadAddonInterfaces()
++	if os.Getenv("OPENCCU_LOGIC") == "1" || addoniface.Is("Logic") {
++		root.SyncAddonInterfaces(nil)
++	}
+ 	// D-128 (task 244): an update from a system whose InterfacesList.xml listed BidCos-Wired or an
+ 	// addon's interface leaves neither in it - hmipserver calls every entry as a BidCos interface
+ 	if gone := root.CleanInterfacesList(); len(gone) > 0 {
+@@ -1548,6 +1551,11 @@
+ 	if os.Getenv("OPENCCU_HMM") == "1" {
+ 		if err := sysAPI.RegisterHomematicManager(mux, authAPI); err != nil {
+ 			return fmt.Errorf("Homematic Manager: %w", err)
++		}
++	}
++	if os.Getenv("OPENCCU_LOGIC") == "1" {
++		if err := sysAPI.RegisterContainerLogic(mux, authAPI); err != nil {
++			log.Error("Logic add-on registration failed", "err", err)
+ 		}
+ 	}
+ 	sysAPI.Register(mux)
+--- a/internal/system/addoninterfaces.go
++++ b/internal/system/addoninterfaces.go
+@@ -23,10 +23,7 @@
+ // addonInterfacesWanted are the interfaces of the installed, switched-on addons whose stored
+ // manifest declares one, sorted by addon id; a name two addons declare goes to the first.
+ func (r Root) addonInterfacesWanted(off func(id string) bool) []addoniface.Entry {
+-	entries, err := os.ReadDir(r.join(AddonPolicyDir))
+-	if err != nil {
+-		return nil
+-	}
++	entries, _ := os.ReadDir(r.join(AddonPolicyDir))
+ 	var ids []string
+ 	for _, e := range entries {
+ 		if id, ok := strings.CutSuffix(e.Name(), AddonManifestSuffix); ok && addonIDRe.MatchString(id) {
+@@ -36,7 +33,15 @@
+ 	sort.Strings(ids)
+ 	var out []addoniface.Entry
+ 	taken := map[string]string{}
++	containerLogic := os.Getenv("OPENCCU_LOGIC") == "1"
++	if containerLogic {
++		out = append(out, addoniface.Entry{Name: "Logic", Addon: "logic", URL: "xmlrpc://127.0.0.1:31310"})
++		taken["logic"] = "logic"
++	}
+ 	for _, id := range ids {
++		if containerLogic && id == "logic" {
++			continue
++		}
+ 		m := r.ReadAddonManifest(id)
+ 		if m == nil || m.Runtime == nil || m.Runtime.RPCInterface == nil || m.Runtime.RPCInterface.Validate() != nil {
+ 			continue
+--- a/internal/httpapi/system.go
++++ b/internal/httpapi/system.go
+@@ -15,6 +15,7 @@
+ 	"os"
+ 	"path/filepath"
+ 	"regexp"
++	"slices"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -124,7 +125,7 @@
+ 
+ // SystemAPI serves /api/system/v1: status, radio, services, addons, log.
+ type SystemAPI struct {
+-	homematicManager bool
++	containerAddons []containerAddon
+ 	Root system.Root
+ 	// Version is occulited's own main.version, answered on /status (task 133): the commit it was
+ 	// built from, -dirty or -hot after it (occulited task 16)
+@@ -1170,8 +1171,9 @@
+ 		}
+ 	}
+ 	a.MarkPayloadMissing(list) // openccu-lite task 146
+-	if a.homematicManager {
+-		list = append(list, managerAddon(r.Context()))
++	for _, addon := range a.containerAddons {
++		list = slices.DeleteFunc(list, func(entry system.Addon) bool { return entry.ID == addon.id })
++		list = append(list, addon.status(r.Context()))
+ 	}
+ 	writeJSON(w, 200, map[string]any{"addons": list})
+ }
+@@ -1585,11 +1587,10 @@
+ }
+ 
+ func (a *SystemAPI) nav(w http.ResponseWriter, r *http.Request) {
+-	if a.Nav == nil {
+-		writeJSON(w, 200, map[string]any{"entries": []system.NavEntry{}})
+-		return
+-	}
+-	entries := a.Nav.NavEntries(r.Context())
++	entries := []system.NavEntry{}
++	if a.Nav != nil {
++		entries = a.Nav.NavEntries(r.Context())
++	}
+ 	for i := range entries {
+ 		e := &entries[i]
+ 		e.SessionHeader = e.Addon != "" && SessionHeader(a.Root, e.Addon, e.AddonVersion, e.Href) // task 88, D-67
+@@ -1599,11 +1600,11 @@
+ 		// and the API refuses the alias, so ?sid=@alias@ can only make it refuse the page.
+ 		e.LegacySession = !e.Proxied && a.LegacySession(e.Addon, e.AddonVersion, e.Href)
+ 	}
+-	if a.homematicManager {
+-		entries = append(entries, system.NavEntry{
+-			ID: "hmm", Addon: "hmm", Label: map[string]string{"en": "Homematic Manager", "de": "Homematic Manager"},
+-			Href: "/addons/hmm/", Target: "iframe", Source: "addon", KeepAlive: true, SessionHeader: true,
++	for _, addon := range a.containerAddons {
++		entries = slices.DeleteFunc(entries, func(entry system.NavEntry) bool {
++			return entry.ID == addon.id || entry.Addon == addon.id
+ 		})
++		entries = append(entries, addon.navigation())
+ 	}
+ 	writeJSON(w, 200, map[string]any{"entries": entries})
+ }
+--- a/internal/httpapi/container_hmm.go
++++ b/internal/httpapi/container_hmm.go
+@@ -14,32 +14,64 @@
+ 	"github.com/hobbyquaker/occulited/internal/system"
+ )
+ 
+-const managerBackend = "127.0.0.1:8090"
++type containerAddon struct {
++	id, name, version, backend string
++	adminOnly bool
++}
+ 
+-func managerAddon(ctx context.Context) system.Addon {
++func (a containerAddon) path() string { return "/addons/" + a.id + "/" }
++
++func (a containerAddon) navigation() system.NavEntry {
++	return system.NavEntry{
++		ID: a.id, Addon: a.id, Label: map[string]string{"en": a.name, "de": a.name},
++		Href: a.path(), Target: "iframe", Source: "addon", KeepAlive: true, SessionHeader: true,
++	}
++}
++
++func (a containerAddon) status(ctx context.Context) system.Addon {
+ 	dialer := net.Dialer{Timeout: 250 * time.Millisecond}
+-	conn, err := dialer.DialContext(ctx, "tcp", managerBackend)
++	conn, err := dialer.DialContext(ctx, "tcp", a.backend)
+ 	if err == nil {
+ 		conn.Close()
+ 	}
+ 	return system.Addon{
+-		ID: "hmm", Name: "Homematic Manager", Version: "4.0.1",
+-		Running: err == nil, ConfigURL: "/addons/hmm/", SessionHeader: true,
++		ID: a.id, Name: a.name, Version: a.version,
++		Running: err == nil, ConfigURL: a.path(), SessionHeader: true,
+ 		Operations: []string{},
+ 	}
+ }
+ 
+ // RegisterHomematicManager only exposes the loopback companion behind the existing addon gate.
+ func (a *SystemAPI) RegisterHomematicManager(mux *http.ServeMux, gate *AuthAPI) error {
+-	dir := "/run/occulite/addon-tokens"
++	scopes := auth.Scopes{auth.ScopeRPCAdmin, auth.ScopeMetaRead}
++	if err := writeContainerAddonToken(gate, "container-hmm", "/run/occulite/addon-tokens", "hmm.api", scopes); err != nil {
++		return err
++	}
++	a.registerContainerAddon(mux, gate, containerAddon{
++		id: "hmm", name: "Homematic Manager", version: "4.0.1", backend: "127.0.0.1:8090", adminOnly: true,
++	})
++	return nil
++}
++
++// RegisterContainerLogic exposes the Logic UI and issues its scoped runtime credential.
++func (a *SystemAPI) RegisterContainerLogic(mux *http.ServeMux, gate *AuthAPI) error {
++	scopes := auth.Scopes{auth.ScopeRPCAdmin, auth.ScopeMetaWrite, auth.ScopeMetaInterface, auth.ScopeRegadomRead, auth.ScopeSystemRead}
++	if err := writeContainerAddonToken(gate, auth.AddonTokenName("logic"), "/run/occulite/logic-credentials", "logic.api", scopes); err != nil {
++		return err
++	}
++	a.registerContainerAddon(mux, gate, containerAddon{id: "logic", name: "Logic", backend: "127.0.0.1:8301"})
++	return nil
++}
++
++func writeContainerAddonToken(gate *AuthAPI, name, dir, filename string, scopes auth.Scopes) error {
+ 	if err := os.MkdirAll(dir, 0700); err != nil {
+ 		return err
+ 	}
+-	token, err := gate.Store.MintLoopbackToken("container-hmm", auth.Scopes{auth.ScopeRPCAdmin, auth.ScopeMetaRead})
++	token, err := gate.Store.MintLoopbackToken(name, scopes)
+ 	if err != nil {
+ 		return err
+ 	}
+-	file, err := os.CreateTemp(dir, ".hmm-*")
++	file, err := os.CreateTemp(dir, ".token-*")
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -52,26 +84,65 @@
+ 	if closeErr != nil {
+ 		return closeErr
+ 	}
+-	if err := os.Rename(file.Name(), filepath.Join(dir, "hmm.api")); err != nil {
+-		return err
++	return os.Rename(file.Name(), filepath.Join(dir, filename))
++}
++
++func (a *SystemAPI) containerAddonFingerprint() string {
++	value := a.Root.AddonsFingerprint()
++	for _, addon := range a.containerAddons {
++		if addon.status(context.Background()).Running {
++			value += ":" + addon.id
++		}
+ 	}
++	return value
++}
+ 
+-	backend := &url.URL{Scheme: "http", Host: managerBackend}
++func (a *SystemAPI) registerContainerAddon(mux *http.ServeMux, gate *AuthAPI, addon containerAddon) {
++	backend := &url.URL{Scheme: "http", Host: addon.backend}
+ 	proxy := &httputil.ReverseProxy{Rewrite: func(req *httputil.ProxyRequest) {
+ 		req.SetURL(backend)
++		req.Out.Host = req.In.Host
+ 		req.Out.Header.Del("Cookie")
+ 		req.Out.Header.Del("Authorization")
+ 		req.Out.Header.Del("X-Occulite-Ingress")
+-		req.Out.Header.Set("X-Occulite-Session", req.In.Context().Value(ctxKey{}).(*auth.Session).ID)
++		req.Out.Header.Del("X-Occulite-Auth")
++		req.Out.Header.Set("X-Occulite-Session", SessionFrom(req.In).ID)
+ 	}}
+-	mux.Handle("/addons/hmm/", gate.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		sess, ok := r.Context().Value(ctxKey{}).(*auth.Session)
+-		if !ok || sess.IsToken() || sess.Role != auth.RoleAdmin || gate.Off {
++	mux.Handle(addon.path(), gate.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		sess := SessionFrom(r)
++		if sess == nil || sess.IsToken() || sess.ID == "" || sess.Level == "" || gate.Off {
++			writeJSON(w, http.StatusForbidden, apiError{Error: "forbidden", Message: "A user session is required"})
++			return
++		}
++		if addon.adminOnly && sess.Role != auth.RoleAdmin {
+ 			writeJSON(w, http.StatusForbidden, apiError{Error: "forbidden", Message: "An administrator session is required"})
+ 			return
+ 		}
++		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
++			strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
++			ctx, cancel := context.WithCancel(r.Context())
++			defer cancel()
++			go watchContainerSession(ctx, cancel, gate.Store, sess.ID, addon.adminOnly)
++			r = r.WithContext(ctx)
++		}
+ 		proxy.ServeHTTP(w, r)
+ 	})))
+-	a.homematicManager = true
+-	return nil
++	a.containerAddons = append(a.containerAddons, addon)
+ }
++
++func watchContainerSession(ctx context.Context, cancel context.CancelFunc, store *auth.Store, id string, adminOnly bool) {
++	ticker := time.NewTicker(time.Second)
++	defer ticker.Stop()
++	for {
++		select {
++		case <-ctx.Done():
++			return
++		case <-ticker.C:
++			session := store.Peek(id)
++			if session == nil || (adminOnly && session.Role != auth.RoleAdmin) {
++				cancel()
++				return
++			}
++		}
++	}
++}
+--- a/internal/httpapi/container_hmm.go
++++ b/internal/httpapi/container_hmm.go
+@@ -8,6 +8,7 @@
+ 	"net/url"
+ 	"os"
+ 	"path/filepath"
++	"strings"
+ 	"time"
+ 
+ 	"github.com/hobbyquaker/occulited/internal/auth"
+--- a/internal/httpapi/addonstream.go
++++ b/internal/httpapi/addonstream.go
+@@ -127,7 +127,7 @@
+ 	w.Header().Set("Cache-Control", "no-store")
+ 	w.Header().Set("X-Accel-Buffering", "no")
+ 	w.WriteHeader(200)
+-	ch := a.addonFeed.add(a.Root.AddonsFingerprint)
++	ch := a.addonFeed.add(a.containerAddonFingerprint)
+ 	defer a.addonFeed.remove(ch)
+ 	send := func() {
+ 		b, _ := json.Marshal(map[string]any{"revision": a.addonFeed.revision()})
+--- a/internal/httpapi/shellstream.go
++++ b/internal/httpapi/shellstream.go
+@@ -120,7 +120,7 @@
+ 	for _, t := range topics {
+ 		switch t {
+ 		case "addons":
+-			ch := a.addonFeed.add(a.Root.AddonsFingerprint)
++			ch := a.addonFeed.add(a.containerAddonFingerprint)
+ 			defer a.addonFeed.remove(ch)
+ 			feeds = append(feeds, feed{ch, func() { event("addons", map[string]any{"revision": a.addonFeed.revision()}) }})
+ 		case "service-messages":
+--- a/ui/src/pages/AddonsPage.svelte
++++ b/ui/src/pages/AddonsPage.svelte
+@@ -40,7 +40,7 @@
+     import {warnEdge} from '../lib/systemmenu.svelte';
+     import {ADDON_CARD_WARNINGS, worse, type Edge} from '../lib/warnedge';
+     import InstallProgress, {type InstallBusy, type Progress} from '../lib/InstallProgress.svelte';
+-    import {addonsChanged} from '../lib/addonsync';
++    import {addonsChanged, watchAddons} from '../lib/addonsync';
+     import AddonPorts from '../lib/AddonPorts.svelte';
+     import {AddonPortList, portsAnchor, portsAnchorAddon} from '../lib/addonports.svelte';
+     import AddonSessionSettings from '../lib/AddonSessionSettings.svelte';
+@@ -241,4 +241,9 @@
+-        return life.onReturn(() => void load());
++        const stopWatching = import.meta.env.MODE === 'container' ? watchAddons(() => void load()) : undefined;
++        const stopReturn = life.onReturn(() => void load());
++        return () => {
++            stopWatching?.();
++            stopReturn();
++        };
+     });
+ 
+     // ---- the cards ------------------------------------------------------------------------------
+@@ -1166,7 +1171,7 @@
+             {@const entry = frontend(addon)}
+             <section class="ol-panel">
+                 <h2>{addon.name}</h2>
+-                <p>{addon.version} · {addon.running ? t('Running') : t('Unavailable')}</p>
++                <p>{#if addon.version}{addon.version} · {/if}{addon.running ? t('Running') : t('Unavailable')}</p>
+                 {#if entry && addon.running}
+                     <a class="hmm-button" href={'/nav/' + encodeURIComponent(entry.id) + '/'} use:link>{t('Open')}</a>
+                 {/if}

@@ -13,10 +13,7 @@
 # Plain HTTP on port 8080 -> occulited on loopback.
 # flush_interval -1 keeps long-lived lite-rpc event streams unbuffered.
 :8080 {
-	# Optional: uncomment if you deploy quadlet/optional/openccu-logic.container
-	# handle /addons/logic* {
-	# 	reverse_proxy 127.0.0.1:8301
-	# }
+
 	reverse_proxy 127.0.0.1:8183 {
 		flush_interval -1
 	}
@@ -28,9 +25,6 @@
 # Caddy issues a local certificate with matching SANs (stored in ~/caddy-data).
 # https://ccu.home.arpa, https://192.0.2.10 {
 # 	tls internal
-# 	# handle /addons/logic* {
-# 	# 	reverse_proxy 127.0.0.1:8301
-# 	# }
 # 	reverse_proxy 127.0.0.1:8183 {
 # 		flush_interval -1
 # 	}

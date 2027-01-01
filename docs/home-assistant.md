@@ -104,22 +104,36 @@ Migrating an existing `homematicip_local` entry? See [docs/migration.md](migrati
 
 ## Part 5 — Optional Logic Engine (`openccu-logic`)
 
-Keeps CCU-style programs and system variables imported from `homematic.regadom` (loopback-only: `127.0.0.1:8301` UI, `127.0.0.1:31310` `Logic` RPC for `openccu-loom` / `node-red-contrib-ccu` ≥ 4.14.0).
+Logic runs CCU programs and system variables. Open it under **Add-ons**
+using your OpenCCU account. Logic enforces the account’s permissions.
+The UI on port 8301 and the Logic RPC interface on port 31310 stay on
+loopback. OpenCCU proxies the UI and exposes the interface via lite-rpc.
 
-1. Create a scoped token and install the unit (`openccu-svc`):
-   ```sh
-   mkdir -p config/logic logic-data
-   podman exec openccu-occulited occulited token create \
-     --name logic \
-     --scopes rpc:admin,meta:read,meta:write,meta:interface,regadom:read,system:read \
-     > config/logic/token
-   chmod 0600 config/logic/token
+For Compose, create `logic-data` with the configured OpenCCU UID and GID.
+Add `-f compose.logic.yml` to the Compose command. In host networking
+mode also set `OPENCCU_LOGIC_NETWORK=host`.
 
-   cp "$R/quadlet/optional/openccu-logic.container" .config/containers/systemd/
-   systemctl --user daemon-reload && systemctl --user restart openccu.service
-   ```
-2. Uncomment `handle /addons/logic* { reverse_proxy 127.0.0.1:8301 }` in `~/config/caddy/Caddyfile` and run `podman kill --signal USR1 openccu-caddy`.
-3. Open `http://<openccu-host>:8080/addons/logic/` to import from `homematic.regadom` or an `.sbk` backup.
+For Quadlets, run as `openccu-svc`:
+
+```sh
+units="$HOME/.config/containers/systemd"
+mkdir -p "$HOME/logic-data"
+install -m 0644 "$R/quadlet/optional/openccu-logic.container" "$units/"
+install -Dm0644 "$R/quadlet/drop-ins/openccu-occulited-logic.conf.example" \
+  "$units/openccu-occulited.container.d/logic.conf"
+# Private networking only
+install -Dm0644 "$R/quadlet/lan/member.conf" "$units/openccu-logic.container.d/lan.conf"
+systemctl --user daemon-reload && systemctl --user restart openccu.service
+```
+
+OpenCCU creates Logic’s scoped API credential in a runtime directory.
+Existing installations should remove the old Caddy rule for
+`/addons/logic*` and the optional `127.0.0.1:8301:18301` port mapping. Keep
+the profile in `logic-data`. If you previously supplied a custom
+`-conf-dir`, copy that directory to `logic-data/config` while Logic
+is stopped. The new unit uses that directory for programs and variables.
+To disable Logic, stop its unit, remove the unit and the
+`occulited` drop-in, then reload systemd and restart the stack.
 
 ---
 

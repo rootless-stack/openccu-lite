@@ -22,6 +22,7 @@ RUN addgroup -g 1001 build && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS occulited-ui
+# hadolint ignore=DL3018
 RUN apk add --no-cache patch && install -d -o node -g node /src
 WORKDIR /src
 USER node
@@ -29,8 +30,11 @@ COPY --chown=node:node vendor/occulited/ui/package*.json ./ui/
 RUN npm ci --prefix ui
 COPY --chown=node:node vendor/occulited ./
 COPY dockerfiles/openccu-lite/patches/ /tmp/patches/
-RUN patch -p1 < /tmp/patches/container-mode.patch && patch -p1 < /tmp/patches/homematic-manager.patch && \
-    cd ui && npm test && rm -rf ../internal/ui/dist/assets && \
+RUN patch -p1 < /tmp/patches/container-mode.patch && \
+    patch -p1 < /tmp/patches/homematic-manager.patch && \
+    patch -p1 < /tmp/patches/logic-addon.patch
+WORKDIR /src/ui
+RUN npm test && rm -rf ../internal/ui/dist/assets && \
     ./node_modules/.bin/vite build --mode container && node scripts/starting-page.mjs
 
 FROM go-builder AS occulited-builder
@@ -42,6 +46,7 @@ RUN go mod download
 COPY --chown=build:build vendor/occulited ./
 COPY --from=occulited-ui --chown=build:build /src/cmd/occulited/ ./cmd/occulited/
 COPY --from=occulited-ui --chown=build:build /src/internal/auth/ ./internal/auth/
+COPY --from=occulited-ui --chown=build:build /src/internal/system/ ./internal/system/
 COPY --from=occulited-ui --chown=build:build /src/internal/httpapi/ ./internal/httpapi/
 RUN rm -rf internal/ui/dist
 COPY --from=occulited-ui --chown=build:build /src/internal/ui/dist/ ./internal/ui/dist/

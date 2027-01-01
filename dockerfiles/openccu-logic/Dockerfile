@@ -77,6 +77,8 @@ LABEL org.opencontainers.image.title="rootless-stack/openccu-logic" \
       org.opencontainers.image.licenses="MIT"
 
 WORKDIR /app
+# ccu-addon-kit uses this marker to select OpenCCU-Lite session validation.
+COPY dockerfiles/openccu-logic/VERSION /VERSION
 COPY --from=builder /out/logic /app/logic
 COPY --from=ui /src/ui/dist /app/www
 COPY --from=builder /src/LICENSE /app/LICENSE

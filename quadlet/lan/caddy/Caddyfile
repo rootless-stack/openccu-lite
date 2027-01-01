@@ -13,8 +13,3 @@
 		flush_interval -1
 	}
 }
-
-# Optional Logic UI. Only publish this port when Logic joins the pod.
-:18301 {
-	reverse_proxy 127.0.0.1:8301
-}
