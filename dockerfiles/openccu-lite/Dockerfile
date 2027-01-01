@@ -22,49 +22,52 @@ RUN addgroup -g 1001 build && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
 
 FROM go-builder AS bridge-builder
-ARG TARGETOS
-ARG TARGETARCH
-ARG TARGETVARIANT
-COPY --chown=build:build src/uds-pty-bridge/ /src/
 USER build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+COPY --chown=build:build src/uds-pty-bridge/go.mod src/uds-pty-bridge/go.sum ./
+RUN go mod download
+COPY --chown=build:build src/uds-pty-bridge/ ./
 RUN go build -mod=readonly -trimpath -ldflags "-s -w" -o /tmp/uds-pty-bridge-test . && \
     BRIDGE_BIN=/tmp/uds-pty-bridge-test go test -mod=readonly -count=1 ./... && \
-    rm -f /tmp/uds-pty-bridge-test && \
-    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+    rm -f /tmp/uds-pty-bridge-test
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
       go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/uds-pty-bridge .
 
 FROM go-builder AS probe-builder
-ARG TARGETOS
-ARG TARGETARCH
-ARG TARGETVARIANT
-COPY --chown=build:build src/bmcond-probe/ /src/
 USER build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
-RUN go test -mod=readonly ./... && \
-    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+COPY --chown=build:build src/bmcond-probe/ ./
+RUN go test -mod=readonly ./...
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
       go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/bmcond-probe .
 
 FROM go-builder AS occulited-builder
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+COPY --chown=build:build vendor/occulited/go.mod vendor/occulited/go.sum ./
+RUN go mod download
+# occulited commits the embedded UI alongside its Go source.
+COPY --chown=build:build vendor/occulited ./
+RUN go test -run '^TestExternal' ./internal/radio && \
+    cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
+    cp catalog/catalog.json /out/catalog/catalog.json
 ARG OCCULITED_VERSION
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
-# occulited commits the embedded UI alongside its Go source.
-COPY --chown=build:build vendor/occulited /src
-
-USER build
-WORKDIR /src
-RUN export CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go && \
-    go test -run '^TestExternal' ./internal/radio && \
-    GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
       go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \
-      -o /out/occulited ./cmd/occulited && \
-    cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
-    cp catalog/catalog.json /out/catalog/catalog.json
+      -o /out/occulited ./cmd/occulited
 
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS native-base
 

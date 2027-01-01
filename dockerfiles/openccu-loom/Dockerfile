@@ -13,45 +13,54 @@ FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846
 RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
     apk add --no-cache ca-certificates && \
-    install -d -o build -g build /src /tmp/npm-cache
-
-COPY --chown=build:build vendor/openccu-loom /src
+    install -d -o build -g build /src/assets/ui /src/internal/north/ui /tmp/npm-cache
 
 USER build
 WORKDIR /src/assets/ui
-RUN npm_config_cache=/tmp/npm-cache npm ci && \
-    npm run build
+
+# .npmrc must ride along (legacy-peer-deps=true) for npm 11 peer ranges.
+COPY --chown=build:build \
+    vendor/openccu-loom/assets/ui/package.json \
+    vendor/openccu-loom/assets/ui/package-lock.json \
+    vendor/openccu-loom/assets/ui/.npmrc \
+    ./
+RUN npm_config_cache=/tmp/npm-cache npm ci
+
+COPY --chown=build:build vendor/openccu-loom/assets/ui/ ./
+RUN npm run build
 
 # --- Stage 2: cross-compile pure-Go daemon with embedded SPA ----------------
 FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
+
+# hadolint ignore=DL3018
+RUN addgroup -g 1001 build && \
+    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
+    apk add --no-cache ca-certificates && \
+    install -d -o build -g build /src /out /tmp/go /tmp/go-build
+
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+
+COPY --chown=build:build vendor/openccu-loom/go.mod vendor/openccu-loom/go.sum ./
+RUN go mod download
+
+COPY --chown=build:build vendor/openccu-loom ./
+COPY --from=spa --chown=build:build /src/internal/north/ui/spa_dist ./internal/north/ui/spa_dist
 
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
 ARG LOOM_VERSION
 
-# hadolint ignore=DL3018
-RUN addgroup -g 1001 build && \
-    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache ca-certificates && \
-    install -d -o build -g build /src /out
-
-COPY --from=spa --chown=build:build /src /src
-
-USER build
-WORKDIR /src
-
 RUN set -eu; \
     goarm=""; \
     if [ "${TARGETARCH}" = "arm" ]; then \
       goarm="${TARGETVARIANT#v}"; \
     fi; \
-    CGO_ENABLED=0 \
     GOOS="${TARGETOS}" \
     GOARCH="${TARGETARCH}" \
     GOARM="${goarm}" \
-    GOCACHE=/tmp/go-build \
-    GOPATH=/tmp/go \
     go build -trimpath \
       -ldflags="-s -w -X github.com/SukramJ/openccu-loom/internal/build.Version=v${LOOM_VERSION}" \
       -o /out/openccu-loom ./cmd/openccu-loom
