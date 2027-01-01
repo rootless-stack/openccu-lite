@@ -221,6 +221,7 @@ services:
         condition: service_healthy
     environment:
       TZ: "${TZ:-Europe/Berlin}"
+      OPENCCU_PRIVATE_NETWORK: "1"
       OCCULITED_LISTEN: "${OCCULITED_LISTEN:-127.0.0.1:8183}"
       container: docker
     volumes:

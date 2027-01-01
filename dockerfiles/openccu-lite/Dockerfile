@@ -32,7 +32,8 @@ COPY --chown=node:node vendor/occulited ./
 COPY dockerfiles/openccu-lite/patches/ /tmp/patches/
 RUN patch -p1 < /tmp/patches/container-mode.patch && \
     patch -p1 < /tmp/patches/homematic-manager.patch && \
-    patch -p1 < /tmp/patches/logic-addon.patch
+    patch -p1 < /tmp/patches/logic-addon.patch && \
+    patch -p1 < /tmp/patches/container-host.patch
 WORKDIR /src/ui
 RUN npm test && rm -rf ../internal/ui/dist/assets && \
     ./node_modules/.bin/vite build --mode container && node scripts/starting-page.mjs
@@ -118,7 +119,8 @@ RUN EXTRA_LDFLAGS=""; \
     cp -a /src/openccu-lite/buildroot-external/overlay/base-openccu/firmware/. \
       /out/overlay/firmware/ && \
     for script in createBackup.sh restoreBackup.sh; do \
-      sed '1s|^#!/bin/sh|#!/bin/bash|' \
+      sed -e '1s|^#!/bin/sh|#!/bin/bash|' \
+        -e 's|sha256sum -s -c |sha256sum --status -c |g' \
         "/src/openccu-lite/buildroot-external/overlay/base-openccu/bin/${script}" \
         >"/out/overlay/bin/${script}" && \
       chmod 0755 "/out/overlay/bin/${script}"; \

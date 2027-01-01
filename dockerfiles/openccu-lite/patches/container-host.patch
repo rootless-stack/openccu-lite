@@ -1,0 +1,235 @@
+--- a/cmd/occulited/main.go
++++ b/cmd/occulited/main.go
+@@ -467,7 +467,9 @@
+ 		log.Warn("occulited.json: rpc.streams_per_session is out of bounds (1-16), the default stands", "value", cfg.RPC.StreamsPerSession, "default", streamsPerSession)
+ 	}
+ 	metaAPI.Capabilities = func() map[string]any {
+-		return httpapi.Capabilities(httpapi.PairingEnabled(*cfgPath), streamsPerSession)
++		caps := httpapi.Capabilities(httpapi.PairingEnabled(*cfgPath), streamsPerSession)
++		caps["lan_discovery"] = os.Getenv("OPENCCU_PRIVATE_NETWORK") != "1"
++		return caps
+ 	}
+ 	// the addons' rc.d layer (task 187): the nav, the update check and - without systemd - the
+ 	// read-only addon list; SystemdAddons runs the same scripts in a scope below
+@@ -1142,17 +1144,6 @@
+ 		}
+ 		return nil
+ 	}}
+-	system.FirewallChanged = func(ctx context.Context) {
+-		if err := fwRules.Sync(context.WithoutCancel(ctx), false); err != nil {
+-			log.Warn("firewall: following a change failed", "err", err)
+-		}
+-	}
+-	if *rootDir == "/" {
+-		if err := fwRules.Start(context.Background()); err != nil {
+-			log.Error("firewall: the rules could not be loaded", "err", err)
+-		}
+-		go fwRules.Watch(context.Background(), 30*time.Second)
+-	}
+ 	// task 69: the storage health panel - SMART through the helper's one read, the kernel log from
+ 	// the journal, the daily write sample under <state>
+ 	// occulited task 278: the update history's updates, counted apart from the running system's writes
+--- a/internal/httpapi/storageusb.go
++++ b/internal/httpapi/storageusb.go
+@@ -38,9 +38,9 @@
+ 
+ func (a *SystemAPI) registerStorageUSB(mux *http.ServeMux, p string) {
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/storage/usb", a.storageUSB)
+-	route(mux, auth.ScopeSystemWrite, "POST "+p+"/storage/usb/{disk}/format", a.storageUSBFormat)
+-	route(mux, auth.ScopeSystemWrite, "POST "+p+"/storage/usb/{disk}/eject", a.storageUSBEject)
+-	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/usb/settings", a.storageUSBSettings)
++	route(mux, auth.ScopeSystemWrite, "POST "+p+"/storage/usb/{disk}/format", managedByContainerHost)
++	route(mux, auth.ScopeSystemWrite, "POST "+p+"/storage/usb/{disk}/eject", managedByContainerHost)
++	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/usb/settings", managedByContainerHost)
+ }
+ 
+ // usbUse is what uses a stick: the journal's target, a backup target.
+--- a/internal/httpapi/storagewrites.go
++++ b/internal/httpapi/storagewrites.go
+@@ -28,7 +28,7 @@
+ func (a *SystemAPI) registerStorageWrites(mux *http.ServeMux, p string) {
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/storage/writes", a.storageWrites)
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/storage/writes/recording", a.storageWritesRecording)
+-	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/writes/recording", a.storageWritesRecordingPut)
++	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/writes/recording", managedByContainerHost)
+ }
+ 
+ // writesRecording is the switch and what came of it.
+--- a/internal/httpapi/storagemount.go
++++ b/internal/httpapi/storagemount.go
+@@ -17,7 +17,7 @@
+ 
+ func (a *SystemAPI) registerStorageMount(mux *http.ServeMux, p string) {
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/storage/mount-options", a.storageMount)
+-	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/mount-options", a.storageMountPut)
++	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/mount-options", managedByContainerHost)
+ }
+ 
+ // mountOptionsView is what the page reads.
+--- a/internal/httpapi/storagetrim.go
++++ b/internal/httpapi/storagetrim.go
+@@ -16,7 +16,7 @@
+ 
+ func (a *SystemAPI) registerStorageTrim(mux *http.ServeMux, p string) {
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/storage/trim", a.storageTrim)
+-	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/trim", a.storageTrimPut)
++	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/storage/trim", managedByContainerHost)
+ }
+ 
+ func (a *SystemAPI) trimState(r *http.Request) system.TrimState {
+--- a/internal/httpapi/led.go
++++ b/internal/httpapi/led.go
+@@ -15,18 +15,18 @@
+ 
+ func (a *SystemAPI) registerLED(mux *http.ServeMux, p string) {
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/led", a.ledView)
+-	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/led", a.ledPut)
++	route(mux, auth.ScopeSystemWrite, "PUT "+p+"/led", managedByContainerHost)
+ 	route(mux, auth.ScopeLED, "GET "+p+"/led/state", a.ledState, auth.ScopeSystemRead)
+-	route(mux, auth.ScopeLED, "POST "+p+"/led/override", a.ledOverride)
+-	route(mux, auth.ScopeLED, "DELETE "+p+"/led/override", a.ledOverrideClear)
+-	route(mux, auth.ScopeLED, "DELETE "+p+"/led/override/{id}", a.ledOverrideClear)
+-	route(mux, auth.ScopeSystemWrite, "DELETE "+p+"/led/overrides", a.ledOverridesClear)
+-	route(mux, auth.ScopeLED, "POST "+p+"/led/locate", a.ledLocate)
+-	route(mux, auth.ScopeLED, "DELETE "+p+"/led/locate", a.ledLocateStop)
+-	route(mux, auth.ScopeSystemWrite, "POST "+p+"/led/preview", a.ledPreview)
+-	route(mux, auth.ScopeSystemWrite, "DELETE "+p+"/led/preview", a.ledPreviewStop)
+-	route(mux, auth.ScopeLED, "POST "+p+"/led/mute", a.ledMute)
+-	route(mux, auth.ScopeLED, "DELETE "+p+"/led/mute", a.ledUnmute)
++	route(mux, auth.ScopeLED, "POST "+p+"/led/override", managedByContainerHost)
++	route(mux, auth.ScopeLED, "DELETE "+p+"/led/override", managedByContainerHost)
++	route(mux, auth.ScopeLED, "DELETE "+p+"/led/override/{id}", managedByContainerHost)
++	route(mux, auth.ScopeSystemWrite, "DELETE "+p+"/led/overrides", managedByContainerHost)
++	route(mux, auth.ScopeLED, "POST "+p+"/led/locate", managedByContainerHost)
++	route(mux, auth.ScopeLED, "DELETE "+p+"/led/locate", managedByContainerHost)
++	route(mux, auth.ScopeSystemWrite, "POST "+p+"/led/preview", managedByContainerHost)
++	route(mux, auth.ScopeSystemWrite, "DELETE "+p+"/led/preview", managedByContainerHost)
++	route(mux, auth.ScopeLED, "POST "+p+"/led/mute", managedByContainerHost)
++	route(mux, auth.ScopeLED, "DELETE "+p+"/led/mute", managedByContainerHost)
+ }
+ 
+ // ledMute is POST /led/mute {minutes?} (openccu-lite task 164): the warning states silenced for a
+--- a/internal/httpapi/earlystart.go
++++ b/internal/httpapi/earlystart.go
+@@ -52,9 +52,9 @@
+ 
+ func (a *SystemAPI) registerEarlyStart(mux *http.ServeMux, p string) {
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/early-start", a.earlyStartGet)
+-	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/early-start", a.earlyStartPut)
+-	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/addons/{id}/early-start", a.addonEarlyStartPut)
+-	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/addons/{id}/start-delay", a.addonStartDelayPut) // task 369
++	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/early-start", managedByContainerHost)
++	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/addons/{id}/early-start", managedByContainerHost)
++	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/addons/{id}/start-delay", managedByContainerHost) // task 369
+ }
+ 
+ // addonStartDelayPut is PUT /addons/{id}/start-delay {seconds}: the start delay of one addon, 0 to
+--- a/internal/httpapi/legacysession.go
++++ b/internal/httpapi/legacysession.go
+@@ -60,8 +60,8 @@
+ 
+ func (a *SystemAPI) registerLegacySession(mux *http.ServeMux, p string) {
+ 	route(mux, auth.ScopeSystemRead, "GET "+p+"/legacy-session", a.legacySessionGet)
+-	route(mux, auth.ScopeAuthAdmin, "PUT "+p+"/legacy-session", a.legacySessionPut)
+-	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/addons/{id}/legacy-session", a.addonLegacySessionPut)
++	route(mux, auth.ScopeAuthAdmin, "PUT "+p+"/legacy-session", managedByContainerHost)
++	route(mux, auth.ScopeAddonsWrite, "PUT "+p+"/addons/{id}/legacy-session", managedByContainerHost)
+ }
+ 
+ func (a *SystemAPI) legacySessionReady(w http.ResponseWriter) bool {
+--- a/internal/httpapi/landevices.go
++++ b/internal/httpapi/landevices.go
+@@ -195,6 +195,10 @@
+ // lanSearch is POST /radio/lan-devices/search: the eQ-3 discovery broadcast, now; its answer is
+ // kept for the GET.
+ func (a *SystemAPI) lanSearch(w http.ResponseWriter, r *http.Request) {
++	if os.Getenv("OPENCCU_PRIVATE_NETWORK") == "1" {
++		writeJSON(w, http.StatusNotImplemented, apiError{Error: "unavailable", Message: "LAN discovery requires host networking"})
++		return
++	}
+ 	st := a.lanState()
+ 	st.mu.Lock()
+ 	defer st.mu.Unlock()
+--- a/internal/httpapi/hbrfeth.go
++++ b/internal/httpapi/hbrfeth.go
+@@ -125,6 +125,10 @@
+ // hbRFETHFind is POST /find: the boards on the LAN (mDNS, 2.5 s) and the configured one, each
+ // with what it says about itself and whose it is.
+ func (a *SystemAPI) hbRFETHFind(w http.ResponseWriter, r *http.Request) {
++	if os.Getenv("OPENCCU_PRIVATE_NETWORK") == "1" {
++		writeJSON(w, http.StatusNotImplemented, apiError{Error: "unavailable", Message: "LAN discovery requires host networking"})
++		return
++	}
+ 	if a.HBRFETH == nil {
+ 		writeJSON(w, http.StatusNotImplemented, apiError{Error: "unsupported", Message: "no radio on this system"})
+ 		return
+--- a/internal/httpapi/hbrfeth.go
++++ b/internal/httpapi/hbrfeth.go
+@@ -5,6 +5,7 @@
+ 	"log/slog"
+ 	"net"
+ 	"net/http"
++	"os"
+ 	"strings"
+ 	"time"
+ 
+--- a/ui/src/pages/LANDevicesPage.svelte
++++ b/ui/src/pages/LANDevicesPage.svelte
+@@ -36,6 +36,7 @@
+     let radio = $state<(Radio & Extra) | null>(null);
+     let error = $state('');
+     let busy = $state('');
++    let discovery = $state(import.meta.env.MODE !== 'container');
+     let notice = $state('');
+ 
+     // task 8: LAN gateways are edited as a whole list per class, like the WebUI's setConfiguration
+@@ -104,6 +105,11 @@
+     }
+ 
+     onMount(() => {
++        if (import.meta.env.MODE === 'container') {
++            void api.get<{capabilities?: {lan_discovery?: boolean}}>('/api/meta/v1/version')
++                .then((r) => { discovery = r.capabilities?.lan_discovery === true; })
++                .catch(() => undefined);
++        }
+         void (async () => {
+             try {
+                 await reloadRadio();
+@@ -188,13 +194,13 @@
+     <!-- task 218's network radio board, here since task 239 (the maintainer: "wouldnt it make sense
+          to move the hb-rf-eth config to the lan-devices page?"): a LAN device like the gateways,
+          after them - both carry a radio over the network - and before the access points -->
+-    <WarnEdge ids={['hb-rf-eth']}><HBRFETH {admin} /></WarnEdge>
++    <WarnEdge ids={['hb-rf-eth']}><HBRFETH {admin} {discovery} /></WarnEdge>
+     <!-- task 217: the HmIP access points (HAP, DRAP) paired to HmIP-RF; shown while HmIP-RF is in
+          the interface list -->
+     <AccessPoints />
+     <!-- task 220: eQ-3's LAN devices as NetFinder finds them; an unconfigured gateway is taken into
+          the add form above -->
+-    <LANDevices {admin} onpick={pickGateway} />
++    {#if discovery}<LANDevices {admin} onpick={pickGateway} />{/if}
+ {/if}
+ 
+ <style>
+--- a/ui/src/lib/HBRFETH.svelte
++++ b/ui/src/lib/HBRFETH.svelte
+@@ -22,7 +22,7 @@
+         board?: Board; board_error?: string;
+     }
+ 
+-    let {admin = false}: {admin?: boolean} = $props();
++    let {admin = false, discovery = true}: {admin?: boolean; discovery?: boolean} = $props();
+     let view = $state<View | null>(null);
+     let field = $state('');
+     let busy = $state(false);
+--- a/ui/src/lib/HBRFETH.svelte
++++ b/ui/src/lib/HBRFETH.svelte
+@@ -104,7 +104,7 @@
+     {#snippet actions()}
+         <button type="button" class="hmm-button ol-icon-button" disabled={finding || busy} onclick={find} data-hb-find><Icon name="search" /> {finding ? t('Searching…') : t('Find boards')}</button>
+     {/snippet}
+-    <SectionHead id="hb-rf-eth" title={t('Network radio board (HB-RF-ETH)')} help={t('An HB-RF-ETH carries one radio module on the network; the system uses it like a module of its own. Give the board a fixed address (a DHCP reservation or a static address). There is no pairing: the system that connects last takes the board, so one board serves one system. Its firmware is updated on the board\'s own page.')} actions={admin ? actions : undefined} />
++    <SectionHead id="hb-rf-eth" title={t('Network radio board (HB-RF-ETH)')} help={t('An HB-RF-ETH carries one radio module on the network; the system uses it like a module of its own. Give the board a fixed address (a DHCP reservation or a static address). There is no pairing: the system that connects last takes the board, so one board serves one system. Its firmware is updated on the board\'s own page.')} actions={admin && discovery ? actions : undefined} />
+     <div class="hb-panel" data-hb-state={view.address === '' ? 'none' : view.connected ? 'connected' : 'retrying'}>
+         {#if view.address === ''}
+             <p class="ol-muted" data-hb-none>{t('No board is configured.')}</p>

@@ -4,6 +4,8 @@ services:
     profiles: [disabled]
   occulited:
     network_mode: host
+    environment:
+      OPENCCU_PRIVATE_NETWORK: "0"
   rfd:
     network_mode: host
   hs485d:
