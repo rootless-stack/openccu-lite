@@ -1,0 +1,36 @@
+[Unit]
+Description=OpenCCU-Lite Homematic Manager
+PartOf=openccu.service
+Before=openccu.service
+After=openccu-occulited.service
+Wants=openccu-occulited.service
+
+[Container]
+Image=ghcr.io/rootless-stack/openccu-hmm:4.0.1
+ContainerName=openccu-hmm
+Network=host
+UserNS=keep-id:uid=1000,gid=1000
+User=1000
+Group=1000
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+SeccompProfile=/etc/containers/seccomp/rootless-stack.json
+Volume=%h/data/hmm:/data:z
+Volume=%t/openccu-lite/run/addon-tokens:/run/occulite/addon-tokens:ro,z
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+HealthCmd=["/opt/hmm/bin/node", "/opt/hmm/healthcheck.mjs"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthOnFailure=kill
+StopTimeout=15
+
+[Service]
+Restart=always
+RestartSec=5
+MemoryMax=256M
+TimeoutStopSec=30
+
+[Install]
+WantedBy=openccu.service

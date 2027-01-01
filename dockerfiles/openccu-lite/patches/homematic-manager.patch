@@ -1,0 +1,206 @@
+--- a/cmd/occulited/main.go
++++ b/cmd/occulited/main.go
+@@ -1544,6 +1544,11 @@
+ 	sysAPI.NodeName = func(path string) (string, bool) {
+ 		n, err := store.NodeName(path)
+ 		return n, err == nil
++	}
++	if os.Getenv("OPENCCU_HMM") == "1" {
++		if err := sysAPI.RegisterHomematicManager(mux, authAPI); err != nil {
++			return fmt.Errorf("Homematic Manager: %w", err)
++		}
+ 	}
+ 	sysAPI.Register(mux)
+ 	// the HTTP-01 route: lighttpd hands /.well-known/acme-challenge/ here (deploy/lighttpd/
+--- a/internal/auth/auth.go
++++ b/internal/auth/auth.go
+@@ -2943,7 +2943,12 @@
+ // MintConsoleToken mints the console's credential, accepted from the loopback only (the
+ // command runs on the system; behind lighttpd a request carries the browser's address).
+ func (s *Store) MintConsoleToken() (string, error) {
+-	secret, err := s.MintEphemeral(ConsoleTokenName, ConsoleTokenScopes)
++	return s.MintLoopbackToken(ConsoleTokenName, ConsoleTokenScopes)
++}
++
++// MintLoopbackToken provisions a process-local credential for a companion service.
++func (s *Store) MintLoopbackToken(name string, scopes Scopes) (string, error) {
++	secret, err := s.MintEphemeral(name, scopes)
+ 	if err != nil {
+ 		return "", err
+ 	}
+--- a/internal/auth/auth.go
++++ b/internal/auth/auth.go
+@@ -2948,7 +2948,7 @@
+ 		return "", err
+ 	}
+ 	s.mu.Lock()
+-	s.ephemeral[ConsoleTokenName].IPs = []string{"127.0.0.0/8", "::1/128"}
++	s.ephemeral[name].IPs = []string{"127.0.0.0/8", "::1/128"}
+ 	s.mu.Unlock()
+ 	return secret, nil
+ }
+--- a/internal/httpapi/system.go
++++ b/internal/httpapi/system.go
+@@ -124,6 +124,7 @@
+ 
+ // SystemAPI serves /api/system/v1: status, radio, services, addons, log.
+ type SystemAPI struct {
++	homematicManager bool
+ 	Root system.Root
+ 	// Version is occulited's own main.version, answered on /status (task 133): the commit it was
+ 	// built from, -dirty or -hot after it (occulited task 16)
+@@ -1169,6 +1170,9 @@
+ 		}
+ 	}
+ 	a.MarkPayloadMissing(list) // openccu-lite task 146
++	if a.homematicManager {
++		list = append(list, managerAddon(r.Context()))
++	}
+ 	writeJSON(w, 200, map[string]any{"addons": list})
+ }
+ 
+@@ -1594,6 +1598,12 @@
+ 		// the addon's own server answers behind lighttpd's proxy (B-133): it has the gate's header
+ 		// and the API refuses the alias, so ?sid=@alias@ can only make it refuse the page.
+ 		e.LegacySession = !e.Proxied && a.LegacySession(e.Addon, e.AddonVersion, e.Href)
++	}
++	if a.homematicManager {
++		entries = append(entries, system.NavEntry{
++			ID: "hmm", Addon: "hmm", Label: map[string]string{"en": "Homematic Manager", "de": "Homematic Manager"},
++			Href: "/addons/hmm/", Target: "iframe", Source: "addon", KeepAlive: true, SessionHeader: true,
++		})
+ 	}
+ 	writeJSON(w, 200, map[string]any{"entries": entries})
+ }
+--- /dev/null
++++ b/internal/httpapi/container_hmm.go
+@@ -0,0 +1,77 @@
++package httpapi
++
++import (
++	"context"
++	"net"
++	"net/http"
++	"net/http/httputil"
++	"net/url"
++	"os"
++	"path/filepath"
++	"time"
++
++	"github.com/hobbyquaker/occulited/internal/auth"
++	"github.com/hobbyquaker/occulited/internal/system"
++)
++
++const managerBackend = "127.0.0.1:8090"
++
++func managerAddon(ctx context.Context) system.Addon {
++	dialer := net.Dialer{Timeout: 250 * time.Millisecond}
++	conn, err := dialer.DialContext(ctx, "tcp", managerBackend)
++	if err == nil {
++		conn.Close()
++	}
++	return system.Addon{
++		ID: "hmm", Name: "Homematic Manager", Version: "4.0.1",
++		Running: err == nil, ConfigURL: "/addons/hmm/", SessionHeader: true,
++		Operations: []string{},
++	}
++}
++
++// RegisterHomematicManager only exposes the loopback companion behind the existing addon gate.
++func (a *SystemAPI) RegisterHomematicManager(mux *http.ServeMux, gate *AuthAPI) error {
++	dir := "/run/occulite/addon-tokens"
++	if err := os.MkdirAll(dir, 0700); err != nil {
++		return err
++	}
++	token, err := gate.Store.MintLoopbackToken("container-hmm", auth.Scopes{auth.ScopeRPCAdmin, auth.ScopeMetaRead})
++	if err != nil {
++		return err
++	}
++	file, err := os.CreateTemp(dir, ".hmm-*")
++	if err != nil {
++		return err
++	}
++	defer os.Remove(file.Name())
++	_, writeErr := file.WriteString(token + "\n")
++	closeErr := file.Close()
++	if writeErr != nil {
++		return writeErr
++	}
++	if closeErr != nil {
++		return closeErr
++	}
++	if err := os.Rename(file.Name(), filepath.Join(dir, "hmm.api")); err != nil {
++		return err
++	}
++
++	backend := &url.URL{Scheme: "http", Host: managerBackend}
++	proxy := &httputil.ReverseProxy{Rewrite: func(req *httputil.ProxyRequest) {
++		req.SetURL(backend)
++		req.Out.Header.Del("Cookie")
++		req.Out.Header.Del("Authorization")
++		req.Out.Header.Del("X-Occulite-Ingress")
++		req.Out.Header.Set("X-Occulite-Session", req.In.Context().Value(ctxKey{}).(*auth.Session).ID)
++	}}
++	mux.Handle("/addons/hmm/", gate.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		sess, ok := r.Context().Value(ctxKey{}).(*auth.Session)
++		if !ok || sess.IsToken() || sess.Role != auth.RoleAdmin || gate.Off {
++			writeJSON(w, http.StatusForbidden, apiError{Error: "forbidden", Message: "An administrator session is required"})
++			return
++		}
++		proxy.ServeHTTP(w, r)
++	})))
++	a.homematicManager = true
++	return nil
++}
+--- a/ui/src/pages/AddonsPage.svelte
++++ b/ui/src/pages/AddonsPage.svelte
+@@ -175,6 +175,14 @@
+             error = '';
+         } catch (e) {
+             error = (e as Error).message;
++        }
++        if (import.meta.env.MODE === 'container') {
++            try {
++                nav = (await api.get<{entries: NavEntry[]}>('/api/system/v1/nav')).entries;
++            } catch {
++                nav = [];
++            }
++            return;
+         }
+         const portsRead = portList.load();
+         await loadCatalogue(refresh);
+@@ -1149,6 +1157,25 @@
+     </section>
+ {/snippet}
+ 
++{#if import.meta.env.MODE === 'container'}
++    <h1>{t('Addons')}</h1>
++    {#if !addons}
++        <Loading {error} />
++    {:else}
++        {#each addons as addon (addon.id)}
++            {@const entry = frontend(addon)}
++            <section class="ol-panel">
++                <h2>{addon.name}</h2>
++                <p>{addon.version} · {addon.running ? t('Running') : t('Unavailable')}</p>
++                {#if entry && addon.running}
++                    <a class="hmm-button" href={'/nav/' + encodeURIComponent(entry.id) + '/'} use:link>{t('Open')}</a>
++                {/if}
++            </section>
++        {:else}
++            <p class="ol-muted">{t('No addons installed.')}</p>
++        {/each}
++    {/if}
++{:else}
+ <h1>{t('Addons')}<Help>{t('Every addon the catalogue knows and every one installed on this system, on one page. Installed with one click from their releases through the same installer a manual upload uses; the catalogue is fetched on demand only, and this system makes no other outbound call for it.')}</Help></h1>
+ <TokenNotice />
+ {#if rebootRequired}
+@@ -1384,6 +1411,8 @@
+     {/if}
+ {/if}
+ 
++{/if}
++
+ <style>
+     .addons-toolbar { align-items: center; flex-wrap: wrap; gap: 10px; }
+     /* task 146: the addons to reinstall after a restore, above the toolbar */

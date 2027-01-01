@@ -134,3 +134,30 @@ cp "$R/quadlet/optional/openccu-caddy.container" .config/containers/systemd/
 cp "$R/quadlet/optional/openccu-loom.container" .config/containers/systemd/
 systemctl --user daemon-reload && systemctl --user restart openccu.service
 ```
+
+## Homematic Manager
+
+Homematic Manager runs as a separate unprivileged container. Open it from
+**Addons** while signed into OpenCCU-Lite as an administrator. Its loopback
+listener on port 8090 stays in the OpenCCU namespace. The core gates access
+with the OpenCCU session and supplies a scoped lite-rpc token through a
+runtime file. The Manager profile lives in the OpenCCU data directory at
+`hmm/`.
+
+For Compose, create the profile directory with the configured OpenCCU UID and
+GID and add `-f compose.hmm.yml` to the Compose command. In host networking
+mode also set `OPENCCU_HMM_NETWORK=host`. Both images must be available to
+the container engine.
+
+For Quadlets, create `~/data/hmm` as `openccu-svc` and install
+`optional/openccu-hmm.container`. Install
+`drop-ins/openccu-occulited-hmm.conf.example` as
+`openccu-occulited.container.d/hmm.conf`. In private mode also install
+`quadlet/lan/member.conf` as `openccu-hmm.container.d/lan.conf`. Reload
+systemd and restart the stack. For rollback, stop the stack, remove the
+Manager unit and both drop-ins, then reload and start the stack. Keep the
+profile directory to reuse it when re-enabling the Manager.
+
+The System menu focuses on radio interfaces, LAN devices, keys, trust,
+users, logs, backups and device firmware. Appliance network, firewall,
+service and storage administration belongs to the container host.

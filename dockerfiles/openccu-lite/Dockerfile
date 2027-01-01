@@ -28,8 +28,8 @@ USER node
 COPY --chown=node:node vendor/occulited/ui/package*.json ./ui/
 RUN npm ci --prefix ui
 COPY --chown=node:node vendor/occulited ./
-COPY dockerfiles/openccu-lite/patches/container-mode.patch /tmp/container-mode.patch
-RUN patch -p1 < /tmp/container-mode.patch && \
+COPY dockerfiles/openccu-lite/patches/ /tmp/patches/
+RUN patch -p1 < /tmp/patches/container-mode.patch && patch -p1 < /tmp/patches/homematic-manager.patch && \
     cd ui && npm test && rm -rf ../internal/ui/dist/assets && \
     ./node_modules/.bin/vite build --mode container && node scripts/starting-page.mjs
 
@@ -40,6 +40,8 @@ ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
 COPY --chown=build:build vendor/occulited/go.mod vendor/occulited/go.sum ./
 RUN go mod download
 COPY --chown=build:build vendor/occulited ./
+COPY --from=occulited-ui --chown=build:build /src/cmd/occulited/ ./cmd/occulited/
+COPY --from=occulited-ui --chown=build:build /src/internal/auth/ ./internal/auth/
 COPY --from=occulited-ui --chown=build:build /src/internal/httpapi/ ./internal/httpapi/
 RUN rm -rf internal/ui/dist
 COPY --from=occulited-ui --chown=build:build /src/internal/ui/dist/ ./internal/ui/dist/

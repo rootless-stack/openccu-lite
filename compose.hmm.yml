@@ -1,0 +1,42 @@
+# Apply after radio and host networking overrides.
+services:
+  occulited:
+    environment:
+      OPENCCU_HMM: "1"
+    volumes:
+      - type: volume
+        source: openccu-hmm-credentials
+        target: /run/occulite/addon-tokens
+        volume: {nocopy: true}
+  hmm:
+    image: "${OPENCCU_HMM_IMAGE:-ghcr.io/rootless-stack/openccu-hmm:4.0.1}"
+    network_mode: "${OPENCCU_HMM_NETWORK:-service:lan}"
+    depends_on:
+      occulited:
+        condition: service_healthy
+        restart: true
+    user: "${OPENCCU_UID:-1000}:${OPENCCU_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    volumes:
+      - "${OPENCCU_DATA_DIR:-./data}/hmm:/data"
+      - type: volume
+        source: openccu-hmm-credentials
+        target: /run/occulite/addon-tokens
+        read_only: true
+        volume: {nocopy: true}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    healthcheck:
+      test: ["CMD", "/opt/hmm/bin/node", "/opt/hmm/healthcheck.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  openccu-hmm-credentials:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,mode=0700,uid=${OPENCCU_UID:-1000},gid=${OPENCCU_GID:-1000},nosuid,nodev,noexec"
