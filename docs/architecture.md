@@ -25,9 +25,23 @@ See [docs/home-assistant.md](home-assistant.md):
 | --- | --- | --- | --- |
 | `openccu-caddy` | `host` | `128M` | Optional Caddy reverse proxy on `:8080` (and optional self-signed `:443`) in front of `127.0.0.1:8183` |
 | `openccu-loom` | `host` | `256M` | Optional [OpenCCU-Loom](https://github.com/SukramJ/openccu-loom) bridge (`:8119`) for Home Assistant (`homematicip_local` Loom backend / MQTT) |
-| `openccu-logic` | `host` | `256M` | Optional [Logic](https://git.openccu-lite.de/openccu-lite/lite-addon-logic) engine (`127.0.0.1:8301` UI, `127.0.0.1:31310` RPC) for CCU programs & sysvars |
+| `openccu-hmm` | private or host | `256M` | Homematic Manager on loopback port 8090 |
+| `openccu-logic` | private or host | `256M` | Optional [Logic](https://git.openccu-lite.de/openccu-lite/lite-addon-logic) engine (`127.0.0.1:8301` UI, `127.0.0.1:31310` RPC) for CCU programs & sysvars |
 
 ---
+
+## Container add-ons
+
+OpenCCU lists enabled companion containers in **Add-ons** and checks their
+loopback listeners for availability. Its proxy validates the OpenCCU
+session, then sends the verified session ID to the companion. Homematic
+Manager requires an administrator. Logic applies its own user permissions.
+Open WebSockets and event streams close when the originating OpenCCU
+session expires or is revoked.
+
+Each companion receives an independent, loopback-restricted API token in
+a runtime file. The Manager profile is part of the OpenCCU `.sbk` backup.
+Logic keeps its program and variable data in its own persistent volume.
 
 ## Dynamic Startup & Hardware Planning
 

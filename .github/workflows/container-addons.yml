@@ -1,0 +1,45 @@
+name: container add-ons
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - dockerfiles/openccu-lite/**
+      - dockerfiles/openccu-hmm/**
+      - dockerfiles/openccu-logic/**
+      - vendor/occulited
+      - vendor/lite-addon-logic
+      - tests/browser-smoke.sh
+      - tests/container-browser.mjs
+      - tests/hmm-smoke.sh
+      - tests/logic-smoke.sh
+      - quadlet/lan/**
+      - .github/workflows/container-addons.yml
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build the images
+        run: |
+          docker build -f dockerfiles/openccu-lite/Dockerfile -t openccu-lite:smoke .
+          docker build -f dockerfiles/openccu-hmm/Dockerfile -t openccu-hmm:smoke .
+          docker build -f dockerfiles/openccu-logic/Dockerfile -t openccu-logic:smoke .
+      - name: Check add-on API access, program import and backup restore
+        run: |
+          tests/logic-smoke.sh openccu-lite:smoke openccu-logic:smoke
+          tests/hmm-smoke.sh openccu-lite:smoke openccu-hmm:smoke
+      - name: Check browser navigation and HTTPS WebSocket access
+        run: |
+          npm ci --prefix vendor/occulited/ui
+          vendor/occulited/ui/node_modules/.bin/playwright install --with-deps chromium
+          PLAYWRIGHT_MODULE="$PWD/vendor/occulited/ui/node_modules/playwright/index.mjs" \
+            tests/browser-smoke.sh openccu-lite:smoke openccu-hmm:smoke
