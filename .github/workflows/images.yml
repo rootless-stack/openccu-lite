@@ -31,6 +31,7 @@ on:
           - openccu-lite
           - openccu-loom
           - openccu-logic
+          - openccu-hmm
       no-cache:
         description: Rebuild cold, like the nightly run (an urgent package fix)
         type: boolean
@@ -58,9 +59,11 @@ jobs:
       lite: ${{ steps.detect.outputs.lite }}
       loom: ${{ steps.detect.outputs.loom }}
       logic: ${{ steps.detect.outputs.logic }}
+      hmm: ${{ steps.detect.outputs.hmm }}
       lite_tags: ${{ steps.tags.outputs.lite_tags }}
       loom_tags: ${{ steps.tags.outputs.loom_tags }}
       logic_tags: ${{ steps.tags.outputs.logic_tags }}
+      hmm_tags: ${{ steps.tags.outputs.hmm_tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,15 +82,17 @@ jobs:
           lite=false
           loom=false
           logic=false
+          hmm=false
 
           if [ "$EVENT_NAME" = "schedule" ]; then
-            lite=true; loom=true; logic=true
+            lite=true; loom=true; logic=true; hmm=true
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             case "$TARGET_IMAGE" in
-              all)           lite=true; loom=true; logic=true ;;
+              all)           lite=true; loom=true; logic=true; hmm=true ;;
               openccu-lite)  lite=true ;;
               openccu-loom)  loom=true ;;
               openccu-logic) logic=true ;;
+              openccu-hmm) hmm=true ;;
             esac
           else
             if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
@@ -97,16 +102,17 @@ jobs:
             fi
 
             if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-              lite=true; loom=true; logic=true
+              lite=true; loom=true; logic=true; hmm=true
             else
               while IFS= read -r f; do
                 case "$f" in
                   .github/workflows/images.yml|tests/validate.sh|.gitmodules)
-                    lite=true; loom=true; logic=true ;;
+                    lite=true; loom=true; logic=true; hmm=true ;;
                   dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
                     lite=true ;;
                   dockerfiles/openccu-loom/*|vendor/openccu-loom|vendor/openccu-loom/*)
                     loom=true ;;
+                  dockerfiles/openccu-hmm/*) hmm=true ;;
                   dockerfiles/openccu-logic/*|vendor/lite-addon-logic|vendor/lite-addon-logic/*)
                     logic=true ;;
                 esac
@@ -114,6 +120,7 @@ jobs:
             fi
           fi
 
+          printf 'hmm=%s\n' "$hmm" >> "$GITHUB_OUTPUT"
           printf 'lite=%s\nloom=%s\nlogic=%s\n' "$lite" "$loom" "$logic" >> "$GITHUB_OUTPUT"
           echo "Build plan: openccu-lite=${lite}, openccu-loom=${loom}, openccu-logic=${logic}"
 
@@ -151,6 +158,8 @@ jobs:
           emit_tags lite_tags  dockerfiles/openccu-lite/Dockerfile  LITE_VERSION  false
           emit_tags loom_tags  dockerfiles/openccu-loom/Dockerfile  LOOM_VERSION  false
           emit_tags logic_tags dockerfiles/openccu-logic/Dockerfile LOGIC_VERSION true
+
+          emit_tags hmm_tags dockerfiles/openccu-hmm/Dockerfile HMM_VERSION false
 
   build:
     needs: [plan]
@@ -260,6 +269,45 @@ jobs:
     uses: rootless-stack/.github/.github/workflows/promote-image.yml@main
     with:
       image: openccu-logic
+      tag: ${{ matrix.tag }}
+      resign: ${{ inputs.resign || false }}
+    secrets:
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+  build-hmm:
+    needs: [plan]
+    if: ${{ needs.plan.outputs.hmm == 'true' }}
+    uses: rootless-stack/.github/.github/workflows/build-image.yml@main
+    with:
+      image: openccu-hmm
+      context: .
+      file: dockerfiles/openccu-hmm/Dockerfile
+      submodules: false
+      arches: ${{ github.event_name == 'pull_request' && 'amd64 arm64' || 'amd64 arm64 armv7' }}
+      no-cache: ${{ github.event_name == 'schedule' || inputs.no-cache == true }}
+      validate: tests/validate.sh
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    permissions:
+      contents: read
+      packages: write
+
+  promote-hmm:
+    needs: [plan, build-hmm]
+    if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.hmm == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.plan.outputs.hmm_tags) }}
+    uses: rootless-stack/.github/.github/workflows/promote-image.yml@main
+    with:
+      image: openccu-hmm
       tag: ${{ matrix.tag }}
       resign: ${{ inputs.resign || false }}
     secrets:

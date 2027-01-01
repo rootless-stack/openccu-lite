@@ -19,6 +19,12 @@ if [ "$image" = "openccu-loom" ]; then
     exit 0
 fi
 
+if [ "$image" = "openccu-hmm" ]; then
+    "$RUNTIME" run --rm --network none --read-only --cap-drop=ALL \
+        --security-opt no-new-privileges "$ref" --version | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+    exit 0
+fi
+
 if [ "$image" = "openccu-logic" ]; then
     "$RUNTIME" run --rm \
         --security-opt label=disable \

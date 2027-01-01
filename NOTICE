@@ -46,3 +46,9 @@ the HMSL 2.0 like the originals:
 - opt/HMServer/pages/GroupConfigureDialog.ftl — pending group members as JSON
 - etc/config_templates/rfd.conf — loopback-only listener, syslog logging
 - etc/config_templates/log4j2.xml — container stdout/journal appender
+
+Homematic Manager (`openccu-hmm`) uses the upstream Homematic Manager
+release archive under AGPL-3.0-or-later. The archive includes the Node.js
+runtime and Homematic device data, whose notices and licenses are packaged
+in `/usr/share/licenses/hmm`. The image also includes the upstream source
+reference for the pinned release.
