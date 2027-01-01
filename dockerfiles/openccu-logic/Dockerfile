@@ -13,45 +13,54 @@ FROM --platform=$BUILDPLATFORM docker.io/library/node:26-alpine@sha256:5f34ae846
 RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
     apk add --no-cache ca-certificates && \
-    install -d -o build -g build /src /tmp/npm-cache
-
-COPY --chown=build:build vendor/lite-addon-logic /src
+    install -d -o build -g build /src/ui /tmp/npm-cache
 
 USER build
 WORKDIR /src/ui
-RUN npm_config_cache=/tmp/npm-cache npm ci --no-audit --no-fund && \
-    npm run build
+
+COPY --chown=build:build \
+    vendor/lite-addon-logic/ui/package.json \
+    vendor/lite-addon-logic/ui/package-lock.json \
+    ./
+RUN npm_config_cache=/tmp/npm-cache npm ci --no-audit --no-fund
+
+COPY --chown=build:build vendor/lite-addon-logic/ui/ ./
+RUN npm run build
 
 # --- Stage 2: cross-compile pure-Go daemon ----------------------------------
 FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
+
+# hadolint ignore=DL3018
+RUN addgroup -g 1001 build && \
+    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
+    apk add --no-cache ca-certificates && \
+    install -d -o build -g build /src /out /tmp/go /tmp/go-build
+
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+
+COPY --chown=build:build vendor/lite-addon-logic/go.mod vendor/lite-addon-logic/go.sum ./
+RUN go mod download
+
+COPY --chown=build:build vendor/lite-addon-logic/cmd ./cmd
+COPY --chown=build:build vendor/lite-addon-logic/internal ./internal
+COPY --chown=build:build vendor/lite-addon-logic/docs ./docs
+COPY --chown=build:build vendor/lite-addon-logic/LICENSE ./LICENSE
 
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
 ARG LOGIC_VERSION
 
-# hadolint ignore=DL3018
-RUN addgroup -g 1001 build && \
-    adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
-    apk add --no-cache ca-certificates && \
-    install -d -o build -g build /src /out
-
-COPY --from=ui --chown=build:build /src /src
-
-USER build
-WORKDIR /src
-
 RUN set -eu; \
     goarm=""; \
     if [ "${TARGETARCH}" = "arm" ]; then \
       goarm="${TARGETVARIANT#v}"; \
     fi; \
-    CGO_ENABLED=0 \
     GOOS="${TARGETOS}" \
     GOARCH="${TARGETARCH}" \
     GOARM="${goarm}" \
-    GOCACHE=/tmp/go-build \
-    GOPATH=/tmp/go \
     go build -trimpath \
       -ldflags="-s -w -X main.version=${LOGIC_VERSION}" \
       -o /out/logic ./cmd/logic
@@ -69,7 +78,7 @@ LABEL org.opencontainers.image.title="rootless-stack/openccu-logic" \
 
 WORKDIR /app
 COPY --from=builder /out/logic /app/logic
-COPY --from=builder /src/ui/dist /app/www
+COPY --from=ui /src/ui/dist /app/www
 COPY --from=builder /src/LICENSE /app/LICENSE
 USER 65532:65532
 
