@@ -69,7 +69,8 @@ unset RADIO_EXTERNAL_PROBE_PATH RADIO_EXTERNAL_IDENTITY_FILE
 last=""
 while :; do
   if /usr/bin/bmcond-probe >"$identity"; then
-    RADIO_EXTERNAL_IDENTITY_FILE="$identity" /usr/bin/occulited radio run
+    RADIO_EXTERNAL_LABEL="${RADIO_EXTERNAL_LABEL:-bmcond}" \
+      RADIO_EXTERNAL_IDENTITY_FILE="$identity" /usr/bin/occulited radio run
     touch "$radio/bmcond.enabled"
     rm -f "$radio/bmcond.pending"
     break

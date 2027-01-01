@@ -9,6 +9,7 @@ services:
     devices: !reset []
     environment:
       BMCOND_DUAL: "1"
+      RADIO_EXTERNAL_LABEL: "${RADIO_EXTERNAL_LABEL:-bmcond}"
 
   multimacd:
     profiles: ["disabled"]
