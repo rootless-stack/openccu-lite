@@ -63,13 +63,13 @@ def units(bmcond, lan):
             "-user",
         ]
         output = subprocess.check_output(cmd, text=True)
-    return dict(re.findall(r"^---openccu-([\w-]+)\.service---\n(.*?)(?=^---|\Z)", output, re.M | re.S))
+    return dict(re.findall(r"^---openccu-([\w-]+)\.service---\n(.*?)(?=^---|\Z)", output, re.MULTILINE | re.DOTALL))
 
 
 def values(unit, key):
     # systemd list directives can be repeated or cleared by a drop-in.
     result = []
-    for value in re.findall(rf"^{key}=(.*)$", unit, re.M):
+    for value in re.findall(rf"^{key}=(.*)$", unit, re.MULTILINE):
         if not value:
             result.clear()
         else:
