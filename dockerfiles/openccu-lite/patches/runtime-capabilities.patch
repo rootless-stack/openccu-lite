@@ -49,8 +49,88 @@ index a19cbba..01d1a8a 100644
 +		t.Fatalf("invalid feature: %v", err)
 +	}
 +}
+diff --git a/cmd/occulited/firewall.go b/cmd/occulited/firewall.go
+index 7cf45fa..16a82da 100644
+--- a/cmd/occulited/firewall.go
++++ b/cmd/occulited/firewall.go
+@@ -5,8 +5,10 @@ import (
+ 	"errors"
+ 	"flag"
+ 	"fmt"
++	"log/slog"
+ 	"net"
+ 	"os"
++	"slices"
+ 	"time"
+ 
+ 	"github.com/hobbyquaker/occulited/internal/firewall"
+@@ -14,6 +16,25 @@ import (
+ 	"github.com/hobbyquaker/occulited/internal/system"
+ )
+ 
++// startFirewall leaves both periodic and event-driven rule changes to the host
++// when the daemon has no firewall to manage.
++func (o daemonOptions) startFirewall(ctx context.Context, fwRules *system.FirewallRules, log *slog.Logger) {
++	if slices.Contains(o.disabled, "firewall") {
++		return
++	}
++	system.FirewallChanged = func(ctx context.Context) {
++		if err := fwRules.Sync(context.WithoutCancel(ctx), false); err != nil {
++			log.Warn("firewall: following a change failed", "err", err)
++		}
++	}
++	if o.root == "/" {
++		if err := fwRules.Start(ctx); err != nil {
++			log.Error("firewall: the rules could not be loaded", "err", err)
++		}
++		go fwRules.Watch(ctx, 30*time.Second)
++	}
++}
++
+ // firewallCmd is `occulited firewall load`, occu-firewall.service's command (task 157, D-105): at
+ // boot, before the network, the rule file is loaded - made first when there is none (converted
+ // from firewall.conf, or a fresh box's defaults: the web server's rules, policy DROP), so a box is
+diff --git a/cmd/occulited/firewall_test.go b/cmd/occulited/firewall_test.go
+new file mode 100644
+index 0000000..38acb4e
+--- /dev/null
++++ b/cmd/occulited/firewall_test.go
+@@ -0,0 +1,33 @@
++package main
++
++import (
++	"log/slog"
++	"testing"
++
++	"github.com/hobbyquaker/occulited/internal/system"
++)
++
++func TestDisabledFirewall(t *testing.T) {
++	previous := system.FirewallChanged
++	t.Cleanup(func() { system.FirewallChanged = previous })
++	system.FirewallChanged = nil
++
++	dir := t.TempDir()
++	rules := &system.FirewallRules{Root: system.Root(dir), StateDir: dir}
++	opts := daemonOptions{root: "/", disabled: []string{"services", "firewall"}}
++	opts.startFirewall(t.Context(), rules, slog.Default())
++	if system.FirewallChanged != nil {
++		t.Fatal("disabled firewall registered a change handler")
++	}
++	if _, ok := rules.Root.ReadRules(); ok {
++		t.Fatal("disabled firewall created rules")
++	}
++
++	// A development root skips the initial load but still follows changes.
++	opts.root = dir
++	opts.disabled = []string{"services"}
++	opts.startFirewall(t.Context(), rules, slog.Default())
++	if system.FirewallChanged == nil {
++		t.Fatal("disabling services also disabled the firewall")
++	}
++}
 diff --git a/cmd/occulited/main.go b/cmd/occulited/main.go
-index 562a71f..dc8edc1 100644
+index 562a71f..3d3e5a0 100644
 --- a/cmd/occulited/main.go
 +++ b/cmd/occulited/main.go
 @@ -375,7 +375,7 @@ func run(opts daemonOptions) error {
@@ -62,7 +142,26 @@ index 562a71f..dc8edc1 100644
  	// task 274: the reverse proxies whose client address the login throttle counts by
  	if proxies, perr := cfg.Auth.TrustedProxyPrefixes(); perr != nil {
  		slog.Warn("auth: trusted_proxies has an entry that is not an address; no proxy is trusted", "err", perr)
-@@ -1793,6 +1793,9 @@ func run(opts daemonOptions) error {
+@@ -1142,17 +1142,7 @@ func run(opts daemonOptions) error {
+ 		}
+ 		return nil
+ 	}}
+-	system.FirewallChanged = func(ctx context.Context) {
+-		if err := fwRules.Sync(context.WithoutCancel(ctx), false); err != nil {
+-			log.Warn("firewall: following a change failed", "err", err)
+-		}
+-	}
+-	if *rootDir == "/" {
+-		if err := fwRules.Start(context.Background()); err != nil {
+-			log.Error("firewall: the rules could not be loaded", "err", err)
+-		}
+-		go fwRules.Watch(context.Background(), 30*time.Second)
+-	}
++	opts.startFirewall(context.Background(), fwRules, log)
+ 	// task 69: the storage health panel - SMART through the helper's one read, the kernel log from
+ 	// the journal, the daily write sample under <state>
+ 	// occulited task 278: the update history's updates, counted apart from the running system's writes
+@@ -1793,6 +1783,9 @@ func run(opts daemonOptions) error {
  		if id := root.BootID(); id != "" {
  			go (&linkwatch.Watcher{Root: *rootDir, Uptime: root.Uptime, Other: func() bool { return wifiCarrier(*rootDir) },
  				Kernel: func(context.Context) []string {
@@ -126,7 +225,7 @@ index 6676b2f..ce48817 100644
                          "legacy_sid": {
 diff --git a/docs/runtime-features.md b/docs/runtime-features.md
 new file mode 100644
-index 0000000..23e9c06
+index 0000000..29c5545
 --- /dev/null
 +++ b/docs/runtime-features.md
 @@ -0,0 +1,63 @@
@@ -148,7 +247,7 @@ index 0000000..23e9c06
 +| Name | Operations removed |
 +| --- | --- |
 +| network | Network configuration, checks, Wi-Fi and clock changes |
-+| firewall | Firewall rules, listeners and counters |
++| firewall | Firewall API, initial rule load, periodic checks and rule updates on changes |
 +| remote-access | Remote access settings and SSH |
 +| certificates | Certificates and HTTPS settings |
 +| services | Service control, unit overrides and timers |

@@ -53,7 +53,9 @@ docker exec "$manager" /bin/sh /opt/hmm/run.sh --healthcheck || { docker logs "$
 request -f -c /tmp/hmm-cookie -H 'Content-Type: application/json' \
     -d '{"username":"testadmin","password":"Integration-Test-Only-42!"}' "$url/api/auth/v1/setup" >/dev/null
 request -fb /tmp/hmm-cookie "$url/api/auth/v1/state" |
-    jq -e '.disabled_features | contains(["lan-discovery", "power", "addon-management"])' >/dev/null
+    jq -e '.disabled_features | contains(["lan-discovery", "power", "addon-management", "firewall"])' >/dev/null
+# Firewall startup would create this file even when loading the rules fails.
+docker exec "$core" test ! -e /etc/config/firewall-rules.json
 request -fb /tmp/hmm-cookie "$url/api/system/v1/storage" |
     jq -e '.kernel_log == false and .health_source == "host"' >/dev/null
 if docker logs "$core" 2>&1 | grep -q 'storage: the kernel log could not be read'; then
