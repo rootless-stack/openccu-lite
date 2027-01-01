@@ -18,6 +18,9 @@ Wants=network-online.target openccu-occulited.service
 Image=ghcr.io/rootless-stack/openccu-logic:1
 AutoUpdate=registry
 ContainerName=openccu-logic
+LogDriver=k8s-file
+LogOpt=path=%t/openccu-lite/logs/%N.log
+LogOpt=max-size=256kb
 Network=host
 User=1000
 Group=1000
@@ -34,6 +37,7 @@ Exec=-www /app/www -addon-dir /var/lib/logic -conf-dir /var/lib/logic/config -sy
 StopTimeout=15
 
 [Service]
+ExecStartPre=/usr/bin/install -d -m 0700 %t/openccu-lite/logs
 MemoryMax=256M
 Restart=always
 RestartSec=3

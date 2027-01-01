@@ -33,7 +33,8 @@ COPY dockerfiles/openccu-lite/patches/ /tmp/patches/
 RUN patch -p1 < /tmp/patches/container-mode.patch && \
     patch -p1 < /tmp/patches/homematic-manager.patch && \
     patch -p1 < /tmp/patches/logic-addon.patch && \
-    patch -p1 < /tmp/patches/container-host.patch
+    patch -p1 < /tmp/patches/container-host.patch && \
+    patch -p1 < /tmp/patches/container-log.patch
 WORKDIR /src/ui
 RUN npm test && rm -rf ../internal/ui/dist/assets && \
     ./node_modules/.bin/vite build --mode container && node scripts/starting-page.mjs
@@ -57,6 +58,7 @@ ARG OCCULITED_VERSION
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
+RUN go test -run '^TestContainerLog$' ./internal/system
 RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
       go build -trimpath \
       -ldflags "-s -w -X main.version=${OCCULITED_VERSION} -X main.commit=${OCCULITED_VERSION}" \

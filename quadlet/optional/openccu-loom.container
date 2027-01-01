@@ -24,6 +24,9 @@ Wants=network-online.target openccu-occulited.service
 Image=ghcr.io/rootless-stack/openccu-loom:0
 AutoUpdate=registry
 ContainerName=openccu-loom
+LogDriver=k8s-file
+LogOpt=path=%t/openccu-lite/logs/%N.log
+LogOpt=max-size=256kb
 Network=host
 # Upstream image uses gcr.io/distroless/static-debian12:nonroot (UID/GID 65532).
 # Map container 65532:65532 directly to openccu-svc on the host so ~/loom-data
@@ -43,6 +46,7 @@ Exec=run --config /etc/openccu-loom/config.yaml
 StopTimeout=15
 
 [Service]
+ExecStartPre=/usr/bin/install -d -m 0700 %t/openccu-lite/logs
 MemoryMax=256M
 # Restart=always ensures the Config UI's "Restart" action brings the container
 # back cleanly after openccu-loom exits 0.

@@ -1,0 +1,384 @@
+diff --git a/cmd/occulited/main.go b/cmd/occulited/main.go
+index 8dc08b2..c977bf2 100644
+--- a/cmd/occulited/main.go
++++ b/cmd/occulited/main.go
+@@ -491,8 +491,8 @@ func run(opts daemonOptions) error {
+ 	var ioAccounting *system.IOAccounting
+ 	var userfsMount *system.UserfsMount // occulited task 160
+ 	var trim *system.Trim               // occulited task 258
+-	// task 186: the journal is the log (D-30); /var/log/messages of the busybox init is not read
+-	var logReader system.LogReader = system.JournalLog{Root: root}
++	// Quadlets expose the stack's logs in a read-only mount. A systemd host uses the journal below.
++	var logReader system.LogReader = system.ContainerLog{Dir: "/run/openccu-logs"}
+ 	var journal *system.JournalLog
+ 	var timers httpapi.TimerLister
+ 	var manager httpapi.AddonManager        // nil = the addon routes answer 501
+diff --git a/internal/httpapi/logkernel.go b/internal/httpapi/logkernel.go
+index b6a6dbc..83dc39c 100644
+--- a/internal/httpapi/logkernel.go
++++ b/internal/httpapi/logkernel.go
+@@ -15,13 +15,14 @@ import (
+ 
+ // Task 93: the kernel log beside the journal, and the boots a log query can be narrowed to.
+ 
+-// logReader is the reader of a query and the name of its source: on a systemd box the journal for
+-// the log and the kernel log alike, elsewhere busybox syslog for the log and dmesg for the kernel.
++// logReader selects the source for a query. Only the syslog backend needs a separate
++// reader for kernel messages.
+ func (a *SystemAPI) logReader(q system.LogQuery) (system.LogReader, string) {
+-	if q.Kernel && a.Journal == nil {
++	source := a.logSource()
++	if q.Kernel && source == "syslog" {
+ 		return a.dmesg(), "dmesg"
+ 	}
+-	return a.Log, a.logSource()
++	return a.Log, source
+ }
+ 
+ func (a *SystemAPI) dmesg() system.LogReader {
+diff --git a/internal/httpapi/system.go b/internal/httpapi/system.go
+index 115e3b6..83656ac 100644
+--- a/internal/httpapi/system.go
++++ b/internal/httpapi/system.go
+@@ -3136,6 +3136,9 @@ func (a *SystemAPI) backupScheduleRun(w http.ResponseWriter, r *http.Request) {
+ }
+ 
+ func (a *SystemAPI) logSource() string {
++	if _, ok := a.Log.(system.ContainerLog); ok {
++		return "container"
++	}
+ 	if a.Journal != nil {
+ 		return "journald"
+ 	}
+diff --git a/internal/system/containerlog.go b/internal/system/containerlog.go
+new file mode 100644
+index 0000000..f87dcaf
+--- /dev/null
++++ b/internal/system/containerlog.go
+@@ -0,0 +1,205 @@
++package system
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"io"
++	"io/fs"
++	"os"
++	"slices"
++	"strconv"
++	"strings"
++	"time"
++)
++
++// ContainerLog reads the stack's Podman k8s-file logs from a read-only mount.
++type ContainerLog struct {
++	Dir string
++}
++
++const containerLogBytes = 256 << 10
++
++func (c ContainerLog) Read(q LogQuery) ([]LogLine, error) {
++	return c.ReadContext(context.Background(), q)
++}
++
++func (c ContainerLog) ReadContext(ctx context.Context, q LogQuery) ([]LogLine, error) {
++	lines := []LogLine{}
++	if q.Kernel || (q.Boot != "" && q.Boot != "0") {
++		return lines, nil
++	}
++	now := time.Now()
++	since, err := containerLogTime(q.Since, now)
++	if err != nil {
++		return nil, err
++	}
++	until, err := containerLogTime(q.Until, now)
++	if err != nil {
++		return nil, err
++	}
++	root, err := os.OpenRoot(c.Dir)
++	if os.IsNotExist(err) {
++		return lines, nil // No log mount, for example on Docker Compose.
++	}
++	if err != nil {
++		return nil, err
++	}
++	defer root.Close()
++	entries, err := fs.ReadDir(root.FS(), ".")
++	if err != nil {
++		return nil, err
++	}
++	matches := lineMatcher(q)
++	for _, entry := range entries {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		name := entry.Name()
++		if !entry.Type().IsRegular() || !strings.HasPrefix(name, "openccu-") || !strings.HasSuffix(name, ".log") {
++			continue
++		}
++		unit := strings.TrimSuffix(name, ".log")
++		if q.Unit != "" && strings.TrimSuffix(q.Unit, ".service") != unit {
++			continue
++		}
++		contents, offset, err := readContainerLog(root, name)
++		if os.IsNotExist(err) {
++			continue // Podman can remove or replace a file while enumerating.
++		}
++		if err != nil {
++			return nil, err
++		}
++		fragments := map[string][]byte{}
++		for len(contents) > 0 {
++			raw, remaining, complete := bytes.Cut(contents, []byte("\n"))
++			if !complete {
++				break // A writer may still be appending the last record.
++			}
++			cursorOffset := offset
++			offset += int64(len(raw) + 1)
++			contents = remaining
++			fields := strings.SplitN(string(raw), " ", 4)
++			if len(fields) != 4 || (fields[1] != "stdout" && fields[1] != "stderr") {
++				continue
++			}
++			stream, message := fields[1], fields[3]
++			if fields[2] == "P" {
++				fragments[stream] = append(fragments[stream], message...)
++				continue
++			}
++			if fields[2] != "F" {
++				continue
++			}
++			if prefix := fragments[stream]; len(prefix) > 0 {
++				message = string(prefix) + message
++			}
++			delete(fragments, stream)
++			stamp, err := time.Parse(time.RFC3339Nano, fields[0])
++			if err != nil || (!since.IsZero() && stamp.Before(since)) || (!until.IsZero() && stamp.After(until)) {
++				continue
++			}
++			cursor := fmt.Sprintf("%020d/%x/%09d", stamp.UnixNano(), unit, cursorOffset)
++			if (q.Before != "" && cursor >= q.Before) || (q.After != "" && cursor <= q.After) {
++				continue
++			}
++			severity := "info"
++			if stream == "stderr" {
++				severity = "err"
++			}
++			// occulited writes slog text records with a level on either stream.
++			if unit == "openccu-occulited" && strings.HasPrefix(message, "time=") {
++				_, rest, _ := strings.Cut(message, " ")
++				field, _, _ := strings.Cut(rest, " ")
++				if level, ok := strings.CutPrefix(strings.ToLower(field), "level="); ok {
++					if _, known := severityRank[level]; known {
++						severity = level
++					}
++				}
++			}
++			line := LogLine{
++				Time: stamp.Format(time.Stamp), Timestamp: stamp.Format(time.RFC3339Nano),
++				Tag: unit, Unit: unit, Severity: severity, Message: message, Cursor: cursor,
++			}
++			if matches(line) {
++				lines = append(lines, line)
++			}
++		}
++	}
++	slices.SortFunc(lines, func(a, b LogLine) int { return strings.Compare(a.Cursor, b.Cursor) })
++	if q.Limit > 0 && len(lines) > q.Limit {
++		if q.Head || q.After != "" {
++			return lines[:q.Limit], nil
++		}
++		return lines[len(lines)-q.Limit:], nil
++	}
++	return lines, nil
++}
++
++func (c ContainerLog) Export(ctx context.Context, q LogQuery, emit func(LogLine) error) error {
++	q.Limit = 0
++	lines, err := c.ReadContext(ctx, q)
++	if err != nil {
++		return err
++	}
++	for _, line := range lines {
++		if err := ctx.Err(); err != nil {
++			return err
++		}
++		if err := emit(line); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func readContainerLog(root *os.Root, name string) ([]byte, int64, error) {
++	file, err := root.Open(name)
++	if err != nil {
++		return nil, 0, err
++	}
++	defer file.Close()
++	info, err := file.Stat()
++	if err != nil {
++		return nil, 0, err
++	}
++	if !info.Mode().IsRegular() {
++		return nil, 0, nil
++	}
++	start := max(info.Size()-containerLogBytes, 0)
++	data, err := io.ReadAll(io.NewSectionReader(file, start, info.Size()-start))
++	if start > 0 {
++		// The byte window can start in a record. Resume at the next newline.
++		if end := bytes.IndexByte(data, '\n'); end >= 0 {
++			return data[end+1:], start + int64(end+1), err
++		}
++		return nil, 0, err
++	}
++	return data, 0, err
++}
++
++func containerLogTime(value string, now time.Time) (time.Time, error) {
++	if value == "" {
++		return time.Time{}, nil
++	}
++	if seconds, ok := strings.CutPrefix(value, "@"); ok {
++		if n, err := strconv.ParseInt(seconds, 10, 64); err == nil {
++			return time.Unix(n, 0), nil
++		}
++	}
++	relative := strings.ReplaceAll(value, "min", "m")
++	if days, ok := strings.CutSuffix(relative, "d"); ok {
++		if n, err := strconv.Atoi(days); err == nil && n >= -36500 && n <= 36500 {
++			return now.AddDate(0, 0, n), nil
++		}
++	}
++	if duration, err := time.ParseDuration(relative); err == nil {
++		return now.Add(duration), nil
++	}
++	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02 15:04", time.DateOnly} {
++		if stamp, err := time.ParseInLocation(layout, value, now.Location()); err == nil {
++			return stamp, nil
++		}
++	}
++	return time.Time{}, fmt.Errorf("invalid log time %q", value)
++}
+diff --git a/internal/system/containerlog_test.go b/internal/system/containerlog_test.go
+new file mode 100644
+index 0000000..acce8b7
+--- /dev/null
++++ b/internal/system/containerlog_test.go
+@@ -0,0 +1,63 @@
++package system
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++)
++
++func TestContainerLog(t *testing.T) {
++	dir := t.TempDir()
++	write := func(name, contents string) {
++		t.Helper()
++		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	write("openccu-rfd.log", "2026-03-04T20:01:00Z stdout F ready\n2026-03-04T20:03:00Z stderr F lost connection\n")
++	write("openccu-logic.log", "2026-03-04T20:02:00Z stdout P flow \n2026-03-04T20:02:00Z stdout F started\nmalformed\n2026-03-04T20:04:00Z stdout F in progress")
++	write("host.log", "2026-03-04T20:02:00Z stdout F host secret\n")
++	if err := os.Symlink("host.log", filepath.Join(dir, "openccu-link.log")); err != nil {
++		t.Fatal(err)
++	}
++	reader := ContainerLog{Dir: dir}
++	read := func(q LogQuery, want ...string) []LogLine {
++		t.Helper()
++		lines, err := reader.Read(q)
++		if err != nil {
++			t.Fatal(err)
++		}
++		var messages []string
++		for _, line := range lines {
++			messages = append(messages, line.Message)
++		}
++		if !reflect.DeepEqual(messages, want) {
++			t.Fatalf("read %+v = %q, want %q", q, messages, want)
++		}
++		return lines
++	}
++	all := read(LogQuery{}, "ready", "flow started", "lost connection")
++	read(LogQuery{Limit: 1}, "lost connection")
++	read(LogQuery{Before: all[2].Cursor, Limit: 1}, "flow started")
++	read(LogQuery{After: all[0].Cursor, Limit: 1}, "flow started")
++	read(LogQuery{Head: true, Limit: 1}, "ready")
++	read(LogQuery{Unit: "openccu-rfd.service", Severity: "err", Contains: "CONNECTION"}, "lost connection")
++	read(LogQuery{Since: "@1772654461", Until: "2026-03-04T20:02:00Z"}, "flow started")
++	read(LogQuery{Kernel: true})
++
++	var export []LogLine
++	if err := reader.Export(context.Background(), LogQuery{Unit: "openccu-logic"}, func(line LogLine) error {
++		export = append(export, line)
++		return nil
++	}); err != nil || !reflect.DeepEqual(export, all[1:2]) {
++		t.Fatalf("export = %+v, %v", export, err)
++	}
++
++	write("openccu-large.log", strings.Repeat("x", containerLogBytes)+"\n2026-03-04T20:05:00Z stdout F retained\n")
++	read(LogQuery{Unit: "openccu-large"}, "retained")
++	reader.Dir = filepath.Join(dir, "unmounted")
++	read(LogQuery{})
++}
+diff --git a/ui/src/pages/LogPage.svelte b/ui/src/pages/LogPage.svelte
+index edeafd3..a41effa 100644
+--- a/ui/src/pages/LogPage.svelte
++++ b/ui/src/pages/LogPage.svelte
+@@ -159,7 +159,7 @@
+     let error = $state('');
+     // B-223: the journal's copies on a share the system cannot read - the lines are RAM's alone
+     let copiesUnreadable = $state<{path: string; error: string} | null>(null);
+-    let source = $state<'syslog' | 'journald' | 'dmesg'>('syslog');
++    let source = $state<'syslog' | 'journald' | 'dmesg' | 'container'>('syslog');
+     // task 79: the tag and the severity may come with the link (the RPC trace's link, Remote access since task 224,
+     // opens /system/log?tag=rpc-trace&severity=debug)
+     let tag = $state(new URLSearchParams(router.search).get('tag') ?? '');
+@@ -277,7 +277,7 @@
+         p.set('limit', String(LOG_PAGE));
+         return p;
+     }
+-    type LogAnswer = {lines: LogLine[]; source: 'syslog' | 'journald' | 'dmesg'; error?: string; error_code?: string; copies_unreadable?: {path: string; error: string}; older?: boolean; newer?: boolean};
++    type LogAnswer = {lines: LogLine[]; source: 'syslog' | 'journald' | 'dmesg' | 'container'; error?: string; error_code?: string; copies_unreadable?: {path: string; error: string}; older?: boolean; newer?: boolean};
+     // B-226: a read that ran into its time limit (20 s) is said in the page's words, not journalctl's
+     function answerError(r: LogAnswer): string {
+         if (r.error_code === 'timeout') return t('Reading the log took longer than {s} seconds - the system may be busy. Try again, or choose one boot.', {s: 20});
+@@ -1054,12 +1054,14 @@
+ {/if}
+ {#if wide || filtersOpen}
+ <div class="ol-toolbar lg-filters" id="lg-filters" in:reveal out:reveal={{duration: CLOSE_MS}}>
+-    <!-- task 93: what the lines are - every message, the system's, or the kernel's -->
+-    <select class="hmm-select" value={routeSource} onchange={(e) => chooseSource(e.currentTarget.value)} aria-label={t('Source')}>
+-        <option value="all">{t('Source')}: {t('all')}</option>
+-        <option value="system">{t('Source')}: {t('system')}</option>
+-        <option value="kernel">{t('Source')}: {t('kernel')}</option>
+-    </select>
++    {#if source !== 'container'}
++        <!-- task 93: what the lines are - every message, the system's, or the kernel's -->
++        <select class="hmm-select" value={routeSource} onchange={(e) => chooseSource(e.currentTarget.value)} aria-label={t('Source')}>
++            <option value="all">{t('Source')}: {t('all')}</option>
++            <option value="system">{t('Source')}: {t('system')}</option>
++            <option value="kernel">{t('Source')}: {t('kernel')}</option>
++        </select>
++    {/if}
+     <!-- task 40: the shell's own filterable select; the option lists stay the snapshots B-59
+          made them, and the choice still only moves the route (unit) or reloads (tag). The
+          kernel's lines have neither. -->
+@@ -1113,7 +1115,7 @@
+          invisible (and out of the tab order), so the row does not grow and the log does not move when
+          it comes -->
+     <button type="button" class="hmm-button lg-newest" class:lg-newest-on={newer} data-jump="newest" onclick={jumpToNewest}>{t('Newest')}</button>
+-    <span class="ol-muted">{source === 'journald' ? 'journald' : source === 'dmesg' ? 'dmesg' : t('syslog (busybox)')}</span>
++    <span class="ol-muted">{source === 'journald' ? 'journald' : source === 'dmesg' ? 'dmesg' : source === 'container' ? t('Container logs') : t('syslog (busybox)')}</span>
+     {#if lines && lines.length > 0}
+         <!-- task 178: how many are in the page, and that the rest loads while scrolling - the page never
+              cuts the log silently -->

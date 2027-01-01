@@ -10,6 +10,9 @@ Wants=network-online.target
 Image=ghcr.io/rootless-stack/openccu-lite:3
 AutoUpdate=registry
 ContainerName=openccu-occulited
+LogDriver=k8s-file
+LogOpt=path=%t/openccu-lite/logs/%N.log
+LogOpt=max-size=256kb
 Network=host
 User=1000
 Group=1000
@@ -22,6 +25,7 @@ EnvironmentFile=%h/config/env
 Volume=%h/data:/usr/local:z
 Volume=%t/openccu-lite/run:/run/occulite:z
 Volume=%t/openccu-lite/var:/var:z
+Volume=%t/openccu-lite/logs:/run/openccu-logs:ro,z
 Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,notmpcopyup,size=32m
 Exec=/usr/libexec/openccu-lite/run-occulited.sh
 HealthCmd=["curl", "-fsS", "-m", "5", "-o", "/dev/null", "http://127.0.0.1:8183/api/meta/v1/version"]
@@ -39,6 +43,7 @@ HealthOnFailure=kill
 StopTimeout=15
 
 [Service]
+ExecStartPre=/usr/bin/install -d -m 0700 %t/openccu-lite/logs
 MemoryMax=256M
 Restart=always
 RestartSec=3

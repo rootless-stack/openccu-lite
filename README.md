@@ -155,6 +155,13 @@ For systemd-managed user services, per-unit memory caps, and automatic Sigstore-
 
 ---
 
+The OpenCCU UI's **System → Log** page shows stdout and stderr from the stack's
+Quadlets, including installed add-ons. Each container writes a log capped at
+256 KiB under the service user's runtime directory. The UI refreshes every
+five seconds and can download the retained entries. Use `podman logs openccu-<service>`
+for container output and `journalctl --user -u openccu-<service>` for systemd
+unit events. For Docker Compose, use `docker compose logs`.
+
 ### 3. Reverse Proxy & Initial Login
 
 Compose publishes Caddy on `127.0.0.1:8080`. Set `OPENCCU_HTTP_BIND=<trusted-LAN-IP>:8080` for direct HTTP or use a TLS reverse proxy. With Compose, change the upstream below to `127.0.0.1:8080`. Host mode and Quadlets use `127.0.0.1:8183`.

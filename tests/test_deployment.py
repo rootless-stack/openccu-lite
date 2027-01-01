@@ -159,6 +159,11 @@ class Deployment(unittest.TestCase):
                 source = "%h/data"
             mode = "ro,z" if mount.get("read_only") else "z"
             mounts.append(f"{source}:{mount['target']}:{mode}")
+        self.assertEqual(options("--log-driver"), ["k8s-file"])
+        self.assertCountEqual(options("--log-opt"), ["path=%t/openccu-lite/logs/%N.log", "max-size=256kb"])
+        self.assertIn("/usr/bin/install -d -m 0700 %t/openccu-lite/logs", values(unit, "ExecStartPre"))
+        if name == "occulited":
+            mounts.append("%t/openccu-lite/logs:/run/openccu-logs:ro,z")
         self.assertCountEqual(options("-v"), mounts)
         if name == "multimacd":
             for limit in ("nofile", "rtprio"):

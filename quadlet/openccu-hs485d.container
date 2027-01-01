@@ -10,6 +10,9 @@ ConditionPathExists=%t/openccu-lite/run/radio/hs485d.enabled
 Image=ghcr.io/rootless-stack/openccu-lite:3
 AutoUpdate=registry
 ContainerName=openccu-hs485d
+LogDriver=k8s-file
+LogOpt=path=%t/openccu-lite/logs/%N.log
+LogOpt=max-size=256kb
 Network=host
 User=1000
 Group=1000
@@ -40,6 +43,7 @@ HealthOnFailure=kill
 StopTimeout=30
 
 [Service]
+ExecStartPre=/usr/bin/install -d -m 0700 %t/openccu-lite/logs
 MemoryMax=128M
 Restart=on-failure
 RestartSec=3
