@@ -47,3 +47,5 @@ request -fb /tmp/hmm-cookie "$url/api/system/v1/addons" | grep -q '"id":"hmm"'
 request -fb /tmp/hmm-cookie "$url/api/system/v1/nav" | grep -q '/addons/hmm/'
 request -fb /tmp/hmm-cookie "$url/addons/hmm/" | grep -iq 'homematic'
 test "$(request -b /tmp/hmm-cookie -H 'X-Occulite-Request: 1' -X POST -o /dev/null -w '%{http_code}' "$url/api/system/v1/reboot")" = 501
+request -fb /tmp/hmm-cookie -H 'X-Occulite-Request: 1' -X POST "$url/api/auth/v1/logout" >/dev/null
+test "$(request -b /tmp/hmm-cookie -H 'X-Occulite-Session: untrusted' -o /dev/null -w '%{http_code}' "$url/addons/hmm/")" = 401
