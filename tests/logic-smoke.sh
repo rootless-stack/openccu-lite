@@ -60,11 +60,11 @@ request -fb /tmp/logic-cookie "$url/addons/logic/" | grep -iq '<html'
 request -fb /tmp/logic-cookie -H 'X-CCU-Addon-Request: 1' -H 'X-Occulite-Request: 1' -H 'Content-Type: application/json' \
     -d '{"variable":{"name":"Container smoke","type":"bool","visible":true},"value":true}' \
     "$api/variables" | grep -q '"key":"container-smoke"'
-# Use the upstream synthetic fixture, with imported programs inactive.
-docker cp vendor/lite-addon-logic/internal/regadom/testdata/fixture.regadom "$core:/tmp/logic-import.regadom"
-preview=$(request -fb /tmp/logic-cookie -H 'X-CCU-Addon-Request: 1' -H 'X-Occulite-Request: 1' \
-    -H 'Content-Type: application/octet-stream' --data-binary @/tmp/logic-import.regadom \
-    "$api/import/preview?all_inactive=1")
+# Stream the synthetic fixture so Docker never has to write into the read-only container rootfs.
+preview=$(docker exec -i "$core" curl -fsS -m 5 -b /tmp/logic-cookie \
+    -H 'X-CCU-Addon-Request: 1' -H 'X-Occulite-Request: 1' \
+    -H 'Content-Type: application/octet-stream' --data-binary @- \
+    "$api/import/preview?all_inactive=1" < vendor/lite-addon-logic/internal/regadom/testdata/fixture.regadom)
 id=$(printf '%s' "$preview" | jq -er '.id | select(test("^[a-f0-9]{16}$"))')
 request -fb /tmp/logic-cookie -H 'X-CCU-Addon-Request: 1' -H 'X-Occulite-Request: 1' -X POST \
     "$api/import/$id/apply" | jq -e '.result.programs > 0 and .result.variables > 0' >/dev/null
