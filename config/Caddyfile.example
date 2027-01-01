@@ -7,12 +7,12 @@
 {
 	admin off
 	persist_config off
-	auto_https disable_redirects
+	auto_https off
 }
 
-# Plain HTTP on port 80 -> occulited on loopback.
+# Plain HTTP on port 8080 -> occulited on loopback.
 # flush_interval -1 keeps long-lived lite-rpc event streams unbuffered.
-:80 {
+:8080 {
 	# Optional: uncomment if you deploy quadlet/optional/openccu-logic.container
 	# handle /addons/logic* {
 	# 	reverse_proxy 127.0.0.1:8301
@@ -23,6 +23,7 @@
 }
 
 # Optional: self-signed HTTPS on port 443.
+# For internal certificate management use auto_https disable_redirects.
 # Uncomment and replace with your host's LAN DNS name and/or IP address so
 # Caddy issues a local certificate with matching SANs (stored in ~/caddy-data).
 # https://ccu.home.arpa, https://192.0.2.10 {

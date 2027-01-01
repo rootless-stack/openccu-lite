@@ -1,0 +1,12 @@
+# Apply last for LAN discovery and legacy RPC clients.
+services:
+  lan:
+    profiles: [disabled]
+  occulited:
+    network_mode: host
+  rfd:
+    network_mode: host
+  hs485d:
+    network_mode: host
+  hmipserver:
+    network_mode: host

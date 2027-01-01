@@ -37,7 +37,7 @@ docker compose -p "$project" -f docker-compose.yml config --format json |
         if all(.services[]; .restart == "unless-stopped") then . else error("restart policy") end |
         .services |= with_entries(select(.key == "radio-init" or .key == "rfd" or .key == "occulited")) |
         .services[] |= (
-            del(.devices,.container_name,.depends_on.multimacd) |
+            del(.devices,.container_name,.depends_on.multimacd,.depends_on.lan) |
             .network_mode = "none" |
             .volumes |= map(select(.type == "volume")) |
             .volumes += [($dir + ":/usr/libexec/openccu-lite:ro")] |

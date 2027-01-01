@@ -1,10 +1,10 @@
 [Unit]
-Description=OpenCCU private API relay
+Description=OpenCCU private Caddy proxy
 PartOf=openccu.service
 Before=openccu.service
 
 [Container]
-Image=ghcr.io/rootless-stack/openccu-lite:3
+Image=docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ContainerName=openccu-relay
 Pod=openccu-lan.pod
 StartWithPod=false
@@ -14,8 +14,15 @@ DropCapability=ALL
 NoNewPrivileges=true
 ReadOnly=true
 SeccompProfile=/etc/containers/seccomp/rootless-stack.json
-Volume=%h/config/relay.tcl:/relay.tcl:ro,z
-Exec=/usr/bin/tclsh8.6 /relay.tcl
+# Only the host loopback can reach the published port. Preserve HTTPS
+# forwarding from the host proxy across pasta's private gateway.
+Environment=OPENCCU_TRUSTED_PROXIES=private_ranges
+Volume=%h/config/lan-caddy:/etc/caddy:ro,z
+HealthCmd=["wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthOnFailure=kill
 
 [Service]
 Restart=always

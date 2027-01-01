@@ -36,7 +36,31 @@ x-run: &run
   target: /run/occulite
   volume: {nocopy: true}
 
+networks:
+  lan: {}
+
 services:
+  # Own the namespace independently of occulited and the radio processes.
+  lan:
+    image: docker.io/library/caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    networks: [lan]
+    environment:
+      OPENCCU_TRUSTED_PROXIES: "${OPENCCU_TRUSTED_PROXIES:-127.0.0.1/32}"
+    ports:
+      - "${OPENCCU_HTTP_BIND:-127.0.0.1:8080}:8080"
+    volumes:
+      - ./quadlet/lan/caddy:/etc/caddy:ro
+    user: "${OPENCCU_UID:-1000}:${OPENCCU_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   radio-init:
     <<: *common
     container_name: openccu-radio-init
@@ -90,7 +114,7 @@ services:
   rfd:
     <<: *common
     container_name: openccu-rfd
-    network_mode: host
+    network_mode: service:lan
     depends_on:
       radio-init:
         condition: service_healthy
@@ -116,7 +140,7 @@ services:
   hmipserver:
     <<: *common
     container_name: openccu-hmipserver
-    network_mode: host
+    network_mode: service:lan
     depends_on:
       radio-init:
         condition: service_healthy
@@ -142,7 +166,7 @@ services:
   hs485d:
     <<: *common
     container_name: openccu-hs485d
-    network_mode: host
+    network_mode: service:lan
     depends_on:
       radio-init:
         condition: service_healthy
@@ -191,7 +215,7 @@ services:
   occulited:
     <<: *common
     container_name: openccu-occulited
-    network_mode: host
+    network_mode: service:lan
     depends_on:
       radio-init:
         condition: service_healthy

@@ -1,0 +1,20 @@
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+:8080 {
+	respond /healthz "ok" 200
+	reverse_proxy 127.0.0.1:8183 {
+		trusted_proxies {$OPENCCU_TRUSTED_PROXIES:127.0.0.1/32}
+		header_up -X-Occulite-Ingress
+		header_up -X-Occulite-Session
+		flush_interval -1
+	}
+}
+
+# Optional Logic UI. Only publish this port when Logic joins the pod.
+:18301 {
+	reverse_proxy 127.0.0.1:8301
+}

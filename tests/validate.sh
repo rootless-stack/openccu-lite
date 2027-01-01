@@ -86,6 +86,7 @@ run_check "$ref" sh -eu -c '
     java -version >/dev/null 2>&1
 
     for file in \
+        /boot/VERSION \
         /opt/HMServer/HMIPServer.jar \
         /opt/HMServer/HMServer.jar \
         /opt/HMServer/coupling/ESHBridge.jar \
@@ -133,16 +134,16 @@ run_check "$ref" sh -eu -c '
         fi
     done
 
-    /bin/tclsh /dev/stdin <<EOF
-load /lib/tclrpc.so
-load /lib/tclrega.so
-package require HomeMatic
-EOF
     if grep -Eq "^[[:space:]]*Legacy\.RemoveUnreachableClients[[:space:]]*=" /etc/config_templates/crRFD.conf; then
         echo "/etc/config_templates/crRFD.conf must not set Legacy.RemoveUnreachableClients" >&2
         exit 1
     fi
 
+    /bin/tclsh /dev/stdin <<EOF
+load /lib/tclrpc.so
+load /lib/tclrega.so
+package require HomeMatic
+EOF
 '
 
 # 3. Radioless end-to-end smoke test under read-only + DropCapability=ALL
@@ -168,8 +169,6 @@ run_check \
     grep -q "HMServer.jar" /run/occulite/radio/hmipserver.env
     grep -q "VirtualDevices" /usr/local/etc/config/InterfacesList.xml
 
-    printf "%s\n" "$1" >/tmp/relay.tcl
-    /usr/bin/tclsh8.6 /tmp/relay.tcl &
     /usr/libexec/openccu-lite/run-occulited.sh &
     pid=$!
     trap "kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true" EXIT
@@ -182,10 +181,9 @@ run_check \
         i=$((i + 1))
         sleep 1
     done
-    curl -fsS -m 5 http://127.0.0.1:8183/api/meta/v1/version >/dev/null
-    curl -fsS -m 5 http://127.0.0.1:18183/api/meta/v1/version | grep -q "capabilities"
+    curl -fsS -m 5 http://127.0.0.1:8183/api/meta/v1/version | grep -q "capabilities"
     curl -fsS -m 5 -X POST \
         -H "Content-Type: application/json" \
         -d "{\"method\":\"Event.poll\",\"params\":{\"_session_id_\":\"invalid\"}}" \
-        http://127.0.0.1:18183/api/homematic.cgi | grep -q "JSONRPCError"
-' sh "$(cat "$(dirname "$0")/../quadlet/lan/relay.tcl")"
+        http://127.0.0.1:8183/api/homematic.cgi | grep -q "JSONRPCError"
+'

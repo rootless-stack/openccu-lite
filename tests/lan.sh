@@ -13,7 +13,7 @@ cp quadlet/lan/openccu-relay.container.example "$units/openccu-relay.container"
 cp quadlet/drop-ins/openccu-hmipserver-bmcond.conf.example "$units/openccu-hmipserver.container.d/bmcond.conf"
 "${ENGINE:-podman}" run --rm -v "$units:/units:ro" -e QUADLET_UNIT_DIRS=/units \
     "$PODMAN" /usr/libexec/podman/quadlet -dryrun -user >"$units/result"
-grep '^ExecStartPre=.*pod create' "$units/result" | grep -q -- '--publish 127.0.0.1:8183:18183 --network pasta'
+grep '^ExecStartPre=.*pod create' "$units/result" | grep -q -- '--publish 127.0.0.1:8183:8080 --network pasta'
 grep '^ExecStart=.*podman run' "$units/result" >"$units/members"
 test "$(grep -c -- '--pod-id-file %t/openccu-lan-pod.pod-id' "$units/members")" = 5
 grep -q BMCOND_ARGS "$units/members"
@@ -23,13 +23,13 @@ fi
 
 # Check the merged configs, including Docker's copy-up setting for shared tmpfs.
 check_compose() {
-    docker compose -f docker-compose.yml "$@" -f compose.lan.yml config --format json |
+    docker compose -f docker-compose.yml "$@" config --format json |
         jq -e '
             .services as $s |
             all(["occulited","rfd","hmipserver","hs485d"][];
                 $s[.].network_mode == "service:lan") and
             ($s["radio-init"].network_mode == "host") and
-            ([$s[].ports[]? | [.host_ip,.published,.target]] == [["127.0.0.1","8183",18183]]) and
+            ([$s[].ports[]? | [.host_ip,.published,.target]] == [["127.0.0.1","8080",8080]]) and
             all($s[].volumes[]? | select(.type == "volume"); .volume.nocopy == true)
         ' >/dev/null
 }

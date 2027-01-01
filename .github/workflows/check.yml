@@ -10,7 +10,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
-      - compose.lan.yml
+      - compose.host.yml
       - dockerfiles/**
       - tests/**
       - docs/radio-modules.md
@@ -23,7 +23,7 @@ on:
       - systemd/**
       - docker-compose.yml
       - compose.bmcond.example.yml
-      - compose.lan.yml
+      - compose.host.yml
       - dockerfiles/**
       - tests/**
       - docs/radio-modules.md
@@ -58,6 +58,8 @@ jobs:
         run: python3 tests/test_deployment.py
       - name: Test cold start and unordered Docker restart
         run: tests/compose-start.sh
+      - name: Exercise private Caddy and API restart
+        run: tests/private-api.sh
       - name: Validate docker-compose.yml
         run: |
           docker compose -f docker-compose.yml config --quiet

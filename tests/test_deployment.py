@@ -18,11 +18,11 @@ LAN_MEMBERS = {"occulited", "hmipserver", "rfd", "hs485d"}
 def compose(bmcond, lan):
     cmd = ["docker", "compose", "--env-file", "/dev/null", "-f", "docker-compose.yml"]
     if bmcond:
-        cmd.extend(["-f", "compose.bmcond.example.yml"])
+        cmd.extend(["-f", f"compose.{bmcond}.example.yml"])
     else:
         cmd.extend(["--profile", "langw"])
-    if lan:
-        cmd.extend(["-f", "compose.lan.yml"])
+    if not lan:
+        cmd.extend(["-f", "compose.host.yml"])
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OPENCCU_", "BMCOND_", "COMPOSE_", "OCCULITED_"))}
     return json.loads(subprocess.check_output([*cmd, "config", "--format", "json"], cwd=ROOT, env=env))
 
@@ -89,7 +89,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(values(anchor, "RemainAfterExit"), ["yes"])
 
     def test_services(self):
-        for bmcond in (False, True):
+        for bmcond in (None, "bmcond"):
             for lan in (False, True):
                 config = compose(bmcond, lan)
                 services = config["services"]
@@ -108,7 +108,9 @@ class Deployment(unittest.TestCase):
                             conditions = [f"%t/openccu-lite/run/radio/{name}.enabled"]
                             if name == "hmipserver":
                                 conditions = (
-                                    [] if bmcond else [*conditions, "!%t/openccu-lite/run/radio/hmipserver.fatal"]
+                                    []
+                                    if bmcond == "bmcond"
+                                    else [*conditions, "!%t/openccu-lite/run/radio/hmipserver.fatal"]
                                 )
                             self.assertCountEqual(values(unit, "ConditionPathExists"), conditions)
                         if name not in omitted:
@@ -162,7 +164,7 @@ class Deployment(unittest.TestCase):
             for limit in ("nofile", "rtprio"):
                 value = int(values(unit, "Limit" + limit.upper())[-1])
                 self.assertEqual(service["ulimits"][limit], {"soft": value, "hard": value})
-        if bmcond and name == "hmipserver":
+        if bmcond == "bmcond" and name == "hmipserver":
             self.assertIn("BMCOND_ARGS=" + service["environment"]["BMCOND_ARGS"], options("--env"))
             self.assertEqual(service["environment"]["BMCOND_API_BIND"], "127.0.0.1")
 
@@ -170,7 +172,10 @@ class Deployment(unittest.TestCase):
         self.assertIn("openccu.service", " ".join(values(unit, "PartOf")).split())
         self.assertEqual(service["restart"], "unless-stopped")
         health = service["healthcheck"]["test"]
+        deps = service.get("depends_on", {})
+        after = " ".join(values(unit, "After")).split()
         if name == "radio-init":
+            self.assertFalse(deps)
             directories = " ".join(values(unit, "ExecStartPre")).split()
             for path in ("%t/openccu-lite/run", "%t/openccu-lite/var"):
                 self.assertIn(path, directories)
@@ -179,10 +184,10 @@ class Deployment(unittest.TestCase):
             self.assertEqual(health, ["CMD", "test", "-e", "/run/occulite/compose-ready"])
             return
 
-        deps = service["depends_on"]
-        after = " ".join(values(unit, "After")).split()
         self.assertEqual(deps["radio-init"]["condition"], "service_healthy")
         self.assertIn("openccu-radio-init.service", after)
+        if name in {"rfd", "hmipserver", "occulited"}:
+            self.assertIn("openccu-radio-init.service", values(unit, "Requires"))
         # Ordering after a skipped systemd unit does not start it. Compose
         # removes that dependency entirely in the driverless profile.
         ordered = {dep.removeprefix("openccu-").removesuffix(".service") for dep in after if dep.startswith("openccu-")}

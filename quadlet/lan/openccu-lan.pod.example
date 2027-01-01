@@ -6,7 +6,7 @@ Before=openccu.service
 [Pod]
 PodName=openccu-lan
 Network=pasta
-PublishPort=127.0.0.1:8183:18183
+PublishPort=127.0.0.1:8183:8080
 # Optional: uncomment when running openccu-logic inside the pod.
 # PublishPort=127.0.0.1:8301:18301
 UserNS=keep-id:uid=1000,gid=1000
