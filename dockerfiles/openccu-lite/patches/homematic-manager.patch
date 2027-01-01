@@ -101,7 +101,7 @@
 +	}
 +	return system.Addon{
 +		ID: "hmm", Name: "Homematic Manager", Version: "4.0.1",
-+		Running: err == nil, ConfigURL: "/addons/hmm/", SessionHeader: true,
++		Enabled: true, Running: err == nil, ConfigURL: "/addons/hmm/", SessionHeader: true,
 +		Operations: []string{},
 +	}
 +}
@@ -152,55 +152,3 @@
 +	a.homematicManager = true
 +	return nil
 +}
---- a/ui/src/pages/AddonsPage.svelte
-+++ b/ui/src/pages/AddonsPage.svelte
-@@ -175,6 +175,14 @@
-             error = '';
-         } catch (e) {
-             error = (e as Error).message;
-+        }
-+        if (import.meta.env.MODE === 'container') {
-+            try {
-+                nav = (await api.get<{entries: NavEntry[]}>('/api/system/v1/nav')).entries;
-+            } catch {
-+                nav = [];
-+            }
-+            return;
-         }
-         const portsRead = portList.load();
-         await loadCatalogue(refresh);
-@@ -1149,6 +1157,25 @@
-     </section>
- {/snippet}
- 
-+{#if import.meta.env.MODE === 'container'}
-+    <h1>{t('Addons')}</h1>
-+    {#if !addons}
-+        <Loading {error} />
-+    {:else}
-+        {#each addons as addon (addon.id)}
-+            {@const entry = frontend(addon)}
-+            <section class="ol-panel">
-+                <h2>{addon.name}</h2>
-+                <p>{addon.version} · {addon.running ? t('Running') : t('Unavailable')}</p>
-+                {#if entry && addon.running}
-+                    <a class="hmm-button" href={'/nav/' + encodeURIComponent(entry.id) + '/'} use:link>{t('Open')}</a>
-+                {/if}
-+            </section>
-+        {:else}
-+            <p class="ol-muted">{t('No addons installed.')}</p>
-+        {/each}
-+    {/if}
-+{:else}
- <h1>{t('Addons')}<Help>{t('Every addon the catalogue knows and every one installed on this system, on one page. Installed with one click from their releases through the same installer a manual upload uses; the catalogue is fetched on demand only, and this system makes no other outbound call for it.')}</Help></h1>
- <TokenNotice />
- {#if rebootRequired}
-@@ -1384,6 +1411,8 @@
-     {/if}
- {/if}
- 
-+{/if}
-+
- <style>
-     .addons-toolbar { align-items: center; flex-wrap: wrap; gap: 10px; }
-     /* task 146: the addons to reinstall after a restore, above the toolbar */

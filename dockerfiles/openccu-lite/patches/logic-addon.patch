@@ -146,9 +146,9 @@
  	}
  	return system.Addon{
 -		ID: "hmm", Name: "Homematic Manager", Version: "4.0.1",
--		Running: err == nil, ConfigURL: "/addons/hmm/", SessionHeader: true,
+-		Enabled: true, Running: err == nil, ConfigURL: "/addons/hmm/", SessionHeader: true,
 +		ID: a.id, Name: a.name, Version: a.version,
-+		Running: err == nil, ConfigURL: a.path(), SessionHeader: true,
++		Enabled: true, Running: err == nil, ConfigURL: a.path(), SessionHeader: true,
  		Operations: []string{},
  	}
  }
@@ -297,34 +297,3 @@
  			defer a.addonFeed.remove(ch)
  			feeds = append(feeds, feed{ch, func() { event("addons", map[string]any{"revision": a.addonFeed.revision()}) }})
  		case "service-messages":
---- a/ui/src/pages/AddonsPage.svelte
-+++ b/ui/src/pages/AddonsPage.svelte
-@@ -40,7 +40,7 @@
-     import {warnEdge} from '../lib/systemmenu.svelte';
-     import {ADDON_CARD_WARNINGS, worse, type Edge} from '../lib/warnedge';
-     import InstallProgress, {type InstallBusy, type Progress} from '../lib/InstallProgress.svelte';
--    import {addonsChanged} from '../lib/addonsync';
-+    import {addonsChanged, watchAddons} from '../lib/addonsync';
-     import AddonPorts from '../lib/AddonPorts.svelte';
-     import {AddonPortList, portsAnchor, portsAnchorAddon} from '../lib/addonports.svelte';
-     import AddonSessionSettings from '../lib/AddonSessionSettings.svelte';
-@@ -241,4 +241,9 @@
--        return life.onReturn(() => void load());
-+        const stopWatching = import.meta.env.MODE === 'container' ? watchAddons(() => void load()) : undefined;
-+        const stopReturn = life.onReturn(() => void load());
-+        return () => {
-+            stopWatching?.();
-+            stopReturn();
-+        };
-     });
- 
-     // ---- the cards ------------------------------------------------------------------------------
-@@ -1166,7 +1171,7 @@
-             {@const entry = frontend(addon)}
-             <section class="ol-panel">
-                 <h2>{addon.name}</h2>
--                <p>{addon.version} · {addon.running ? t('Running') : t('Unavailable')}</p>
-+                <p>{#if addon.version}{addon.version} · {/if}{addon.running ? t('Running') : t('Unavailable')}</p>
-                 {#if entry && addon.running}
-                     <a class="hmm-button" href={'/nav/' + encodeURIComponent(entry.id) + '/'} use:link>{t('Open')}</a>
-                 {/if}

@@ -44,16 +44,18 @@ try {
     await menu.waitFor({state: 'hidden'});
 
     await page.goto(origin + '/addons');
-    const manager = page.locator('section').filter({
-        has: page.getByRole('heading', {name: 'Homematic Manager', exact: true}),
-    });
+    await page.waitForURL('**/system/interfaces');
+    await page.locator('.ol-addonsbtn').click();
+    const manager = page.getByRole('menuitem', {name: /Homematic Manager/});
+    await manager.waitFor();
+    assert.equal(await page.getByRole('menuitem', {name: 'Manage addons'}).count(), 0);
     const connected = page.waitForEvent('websocket', {
         predicate: socket => new URL(socket.url()).pathname === '/addons/hmm/api',
     }).then(async socket => {
         await socket.waitForEvent('framereceived');
         return socket;
     });
-    await manager.getByRole('link', {name: 'Open', exact: true}).click();
+    await manager.click();
     const socket = await connected;
     const disconnected = socket.waitForEvent('close', {timeout: 5000});
     const logout = await api.post(origin + '/api/auth/v1/logout', {headers});

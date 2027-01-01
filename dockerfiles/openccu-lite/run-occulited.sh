@@ -34,9 +34,16 @@ if [ ! -f "${CONFIG_PATH}" ]; then
   printf '{}\n' >"${CONFIG_PATH}"
 fi
 
+# The host owns appliance management. Only private networking prevents LAN discovery.
+disabled=network,firewall,remote-access,certificates,services,storage,hardware,power,system-update,radio-firmware,addon-management
+if [ "${OPENCCU_PRIVATE_NETWORK:-0}" = 1 ]; then
+  disabled="${disabled},lan-discovery"
+fi
+
 exec /usr/bin/occulited \
   --config "${CONFIG_PATH}" \
   --listen "${LISTEN_ADDR}" \
   --session-dir "${SESSION_DIR}" \
+  --disable-features "${disabled}" \
   --log-directory /run/openccu-logs \
   --log text

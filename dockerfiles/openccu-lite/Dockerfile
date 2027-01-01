@@ -44,14 +44,13 @@ COPY --chown=node:node vendor/occulited/ui/package*.json ./ui/
 RUN npm ci --prefix ui
 COPY --chown=node:node vendor/occulited ./
 COPY dockerfiles/openccu-lite/patches/ /tmp/patches/
-RUN patch -p1 < /tmp/patches/container-log.patch && \
-    patch -p1 < /tmp/patches/container-mode.patch && \
-    patch -p1 < /tmp/patches/homematic-manager.patch && \
-    patch -p1 < /tmp/patches/logic-addon.patch && \
-    patch -p1 < /tmp/patches/container-host.patch
+# Apply the occulited PRs before the container-specific addon integrations.
+RUN patch -F 0 -p1 < /tmp/patches/runtime-capabilities.patch && \
+    patch -F 0 -p1 < /tmp/patches/file-log-source.patch && \
+    patch -F 0 -p1 < /tmp/patches/homematic-manager.patch && \
+    patch -F 0 -p1 < /tmp/patches/logic-addon.patch
 WORKDIR /src/ui
-RUN npm test && rm -rf ../internal/ui/dist/assets && \
-    ./node_modules/.bin/vite build --mode container && node scripts/starting-page.mjs
+RUN npm test && npm run build
 
 FROM go-builder AS occulited-builder
 USER build

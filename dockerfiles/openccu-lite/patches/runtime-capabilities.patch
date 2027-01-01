@@ -1,0 +1,971 @@
+diff --git a/cmd/occulited/args.go b/cmd/occulited/args.go
+index 96eab72..100bcc7 100644
+--- a/cmd/occulited/args.go
++++ b/cmd/occulited/args.go
+@@ -8,6 +8,8 @@ import (
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
++
++	"github.com/hobbyquaker/occulited/internal/httpapi"
+ )
+ 
+ // B-5: `occulited version` (the flag is --version) started the daemon - the flag package stops at
+@@ -51,6 +53,7 @@ func pickCommand(args []string) (string, error) {
+ 
+ // daemonOptions are the daemon's flags.
+ type daemonOptions struct {
++	disabled                                                      httpapi.DisabledFeatures
+ 	config, listen, stateDir, log, root, sessionDir, helperSocket string
+ 	version                                                       bool
+ }
+@@ -68,6 +71,7 @@ func parseDaemonArgs(args []string, out io.Writer) (daemonOptions, error) {
+ 	fs.StringVar(&o.root, "root", "/", "filesystem root the system module reads (a fake tree for development)")
+ 	fs.StringVar(&o.sessionDir, "session-dir", "/var/run/occulite/sessions", "tmpfs directory mirroring live sessions for the lighttpd gate")
+ 	fs.StringVar(&o.helperSocket, "helper-socket", DefaultHelperSocket, "the privilege helper's socket, used when not running as root")
++	fs.Func("disable-features", "comma-separated features unavailable on this installation (repeatable)", o.disabled.Add)
+ 	if err := fs.Parse(args); err != nil {
+ 		if errors.Is(err, flag.ErrHelp) {
+ 			return o, err
+diff --git a/cmd/occulited/args_test.go b/cmd/occulited/args_test.go
+index a19cbba..01d1a8a 100644
+--- a/cmd/occulited/args_test.go
++++ b/cmd/occulited/args_test.go
+@@ -122,3 +122,17 @@ func TestRefuseRootDaemon(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestDisableFeatures(t *testing.T) {
++	o, err := parseDaemonArgs(nil, io.Discard)
++	if err != nil || len(o.disabled) != 0 {
++		t.Fatalf("defaults: %+v %v", o, err)
++	}
++	o, err = parseDaemonArgs([]string{"--disable-features=services, power", "--disable-features=power"}, io.Discard)
++	if err != nil || strings.Join(o.disabled, ",") != "services,power" {
++		t.Fatalf("flags: %+v %v", o, err)
++	}
++	if _, err := parseDaemonArgs([]string{"--disable-features=network,typo"}, io.Discard); !errors.Is(err, errUsage) {
++		t.Fatalf("invalid feature: %v", err)
++	}
++}
+diff --git a/cmd/occulited/main.go b/cmd/occulited/main.go
+index 562a71f..dc8edc1 100644
+--- a/cmd/occulited/main.go
++++ b/cmd/occulited/main.go
+@@ -375,7 +375,7 @@ func run(opts daemonOptions) error {
+ 	// occulited task 286: per installation, for the version and the text the image ships; a consent
+ 	// carried across a restore replaces the backup's, an rc.1 file moves into its directory
+ 	hmslStore := system.NewHMSL(cfg.StateDir, system.Root(*rootDir).ReadSBOM)
+-	authAPI := &httpapi.AuthAPI{Store: users, ConfigFile: *cfgPath, Log: area("auth"), Trust: trustStore, HMSL: hmslStore}
++	authAPI := &httpapi.AuthAPI{Disabled: opts.disabled, Store: users, ConfigFile: *cfgPath, Log: area("auth"), Trust: trustStore, HMSL: hmslStore}
+ 	// task 274: the reverse proxies whose client address the login throttle counts by
+ 	if proxies, perr := cfg.Auth.TrustedProxyPrefixes(); perr != nil {
+ 		slog.Warn("auth: trusted_proxies has an entry that is not an address; no proxy is trusted", "err", perr)
+@@ -1793,6 +1793,9 @@ func run(opts daemonOptions) error {
+ 		if id := root.BootID(); id != "" {
+ 			go (&linkwatch.Watcher{Root: *rootDir, Uptime: root.Uptime, Other: func() bool { return wifiCarrier(*rootDir) },
+ 				Kernel: func(context.Context) []string {
++					if root.HostManaged() {
++						return nil // the host's kernel messages do not describe this link
++					}
+ 					var lines []system.LogLine
+ 					if journal != nil {
+ 						lines, _ = journal.Read(system.LogQuery{Kernel: true, Boot: "0", Limit: 5000})
+diff --git a/docs/openapi.json b/docs/openapi.json
+index 6676b2f..ce48817 100644
+--- a/docs/openapi.json
++++ b/docs/openapi.json
+@@ -21105,14 +21105,23 @@
+                         },
+                         "account_id": {
+                           "type": "string"
+                         },
+                         "authenticated": {
+                           "type": "boolean"
+                         },
++                        "disabled_features": {
++                          "items": {
++                            "type": "string"
++                          },
++                          "type": [
++                            "array",
++                            "null"
++                          ]
++                        },
+                         "hmsl_can_accept": {
+                           "type": "boolean"
+                         },
+                         "hmsl_required": {
+                           "type": "boolean"
+                         },
+                         "legacy_sid": {
+@@ -21168,14 +21177,23 @@
+                         },
+                         "auth_off": {
+                           "type": "boolean"
+                         },
+                         "authenticated": {
+                           "type": "boolean"
+                         },
++                        "disabled_features": {
++                          "items": {
++                            "type": "string"
++                          },
++                          "type": [
++                            "array",
++                            "null"
++                          ]
++                        },
+                         "hmsl_can_accept": {
+                           "type": "boolean"
+                         },
+                         "hmsl_required": {
+                           "type": "boolean"
+                         },
+                         "legacy_sid": {
+diff --git a/docs/runtime-features.md b/docs/runtime-features.md
+new file mode 100644
+index 0000000..23e9c06
+--- /dev/null
++++ b/docs/runtime-features.md
+@@ -0,0 +1,63 @@
++# Deployments with externally managed services
++
++The daemon normally offers all features and keeps its existing platform
++checks. A deployment can explicitly remove operations it cannot provide.
++For example, where the supervisor owns services and power and the network
++cannot carry discovery broadcasts, start it with
++
++```sh
++occulited --disable-features services,power,lan-discovery
++```
++
++The flag is repeatable. Unknown names stop startup. The same binary and web
++assets work with other combinations. A container with access to the LAN can
++leave discovery enabled.
++
++| Name | Operations removed |
++| --- | --- |
++| network | Network configuration, checks, Wi-Fi and clock changes |
++| firewall | Firewall rules, listeners and counters |
++| remote-access | Remote access settings and SSH |
++| certificates | Certificates and HTTPS settings |
++| services | Service control, unit overrides and timers |
++| storage | Storage administration including shares and USB media |
++| hardware | Hardware controls and LEDs |
++| power | Restart, recovery restart and shutdown |
++| system-update | System image updates |
++| radio-firmware | Radio module firmware |
++| lan-discovery | LAN device search and HB-RF-ETH discovery |
++| addon-management | Addon administration, local installation and catalogue |
++
++The shell reads the optional `disabled_features` list from
++`GET /api/auth/v1/state`. An absent list means no explicit restrictions.
++The daemon refuses unavailable operations with HTTP 501 and error
++`unavailable`. Existing authentication and scope checks still apply.
++Status, service and addon inventories, manual network radio addresses and
++paired device firmware remain available.
++
++This setting controls the web API and its menus. It does not configure the
++host, stop background jobs or replace access controls.
++
++## Detecting a container
++
++The existing host-managed checks for networking, clock and system image updates
++use the runtime reported by Status. For the live root, the daemon first checks
++its own `container` environment variable. It then checks
++`/run/host/container-manager`, `/run/systemd/container`, the `container` entry in
++PID 1's environment when readable, and finally the regular files
++`/run/.containerenv` and `/.dockerenv`. A separate `--root` uses only that tree.
++
++For a runtime without visible markers, pass `container=oci` in the daemon's
++environment or mount a one-line manager name at `/run/host/container-manager`.
++An empty result means no signal was found. Marker files can outlive the runtime
++that created them. Detection is a hint, never a security boundary.
++
++Detection leaves the explicit feature list alone. A host-networked container
++may be able to discover LAN devices, and a system container may manage its own
++services. The choice of log reader is independent as well.
++
++In a detected container, storage health reports `kernel_log: false`. Kernel
++I/O errors are unknown. Storage, trim and boot-time link diagnostics skip
++host kernel messages. Temperature, throttling and undervoltage monitoring
++also stay with the host. A VM can still check its own kernel even when its
++disks are monitored by the hypervisor.
+diff --git a/docs/system-api.md b/docs/system-api.md
+index 56d6526..b09fa15 100644
+--- a/docs/system-api.md
++++ b/docs/system-api.md
+@@ -201,7 +201,7 @@ stand in for the session on a download URL and hand a session over to a host wit
+ 
+ | | |
+ | --- | --- |
+-| `GET /state` *(open)* | `{setup_required, access_reset?, authenticated, user?, role?, level?, account_id?, must_change_password?, sid?, method?, auth_off?, public?, hmsl_required?, hmsl_can_accept?}` — **`hmsl_required`** (occulited tasks 285, 286): no kept consent to eQ-3's HMSL covers the version and the text the image ships - the shell shows only its licence gate (`/api/system/v1/hmsl`); **`hmsl_can_accept`**: the caller has `system:write` and may give it; both for a signed-in caller, not for the public principal; `access_reset: true` (openccu-lite task 519) while the setup is the recovery system's reset of the administrators ([config.md](config.md) → *The recovery system's reset*); `public: true` is the Control app's public mode: the caller has no session and is the public principal, `user` the account, `level` read or operate, no `sid`. `sid` is the caller's own session id — the shell's Bearer on a host without the cookie, never part of a URL; absent for tokens, as is `method` — how the session was opened, `password` or `oidc` (the Users page's Authentication section lets the password-login switch be turned off from an `oidc` session only). `must_change_password` is a password's flag: `false` for a session the provider opened. A session cookie that names no live session is deleted here and on a login over HTTPS — both names over HTTPS, the plain one over HTTP — so a Secure `occulite_session` from a login before the fix stops blocking HTTP logins once the browser visits the HTTPS address. A session the cookie carried gets its two cookies set again here (task 259; and the pre-259 cookie at `Path=/` deleted); a Bearer session gets no cookie. **`?peek=1`** (occulited task 151) asks without touching: the session's idle timer is **not** refreshed, no cookie is set and no ticket is spent, and the answer carries `peek: true` (a system from before the parameter ignores it, touches the session and answers without the mark). It is for a program that asks whether a user's session still stands and must not keep it alive by asking - an addon that holds something open for the session and ends it at the logout or the expiry; every other call on a session, this route without the parameter included, counts as activity. A token is answered as on the plain route (it has no idle timer); the public mode's principal is not answered. |
++| `GET /state` *(open)* | `{setup_required, access_reset?, authenticated, user?, role?, level?, account_id?, must_change_password?, sid?, method?, auth_off?, public?, hmsl_required?, hmsl_can_accept?, disabled_features?}` — [`disabled_features`](runtime-features.md) lists operations turned off at startup. **`hmsl_required`** (occulited tasks 285, 286): no kept consent to eQ-3's HMSL covers the version and the text the image ships - the shell shows only its licence gate (`/api/system/v1/hmsl`); **`hmsl_can_accept`**: the caller has `system:write` and may give it; both for a signed-in caller, not for the public principal; `access_reset: true` (openccu-lite task 519) while the setup is the recovery system's reset of the administrators ([config.md](config.md) → *The recovery system's reset*); `public: true` is the Control app's public mode: the caller has no session and is the public principal, `user` the account, `level` read or operate, no `sid`. `sid` is the caller's own session id — the shell's Bearer on a host without the cookie, never part of a URL; absent for tokens, as is `method` — how the session was opened, `password` or `oidc` (the Users page's Authentication section lets the password-login switch be turned off from an `oidc` session only). `must_change_password` is a password's flag: `false` for a session the provider opened. A session cookie that names no live session is deleted here and on a login over HTTPS — both names over HTTPS, the plain one over HTTP — so a Secure `occulite_session` from a login before the fix stops blocking HTTP logins once the browser visits the HTTPS address. A session the cookie carried gets its two cookies set again here (task 259; and the pre-259 cookie at `Path=/` deleted); a Bearer session gets no cookie. **`?peek=1`** (occulited task 151) asks without touching: the session's idle timer is **not** refreshed, no cookie is set and no ticket is spent, and the answer carries `peek: true` (a system from before the parameter ignores it, touches the session and answers without the mark). It is for a program that asks whether a user's session still stands and must not keep it alive by asking - an addon that holds something open for the session and ends it at the logout or the expiry; every other call on a session, this route without the parameter included, counts as activity. A token is answered as on the plain route (it has no idle timer); the public mode's principal is not answered. |
+ | `POST /legacy-sid` **`self`** | Any session (a user's self-service route): `{legacy_sid}` — the caller's session's `?sid=@..@` alias, made on the first ask and answered again afterwards. `GET /state` carries it as `legacy_sid` once this process knows one; a restart forgets the alias itself, and the next ask replaces it (the old one keeps working at the gate until then). The alias ends with its session — logout, expiry, a password change. `409 no-session` for a token. The shell asks only when it opens an addon marked `legacy_session`. |
+ | `POST /ticket` **`self`** | Any session: `{path}` → `{ticket, expires_in}` — a one-time credential for one `GET` of that API path, redeemed as `?ticket=<ticket>` on exactly that path (spent by the redemption, on any path; 60 s; memory only, a restart voids it). The Backup and Log downloads fetch one on the click, so no download URL carries the session. `path: "session"` makes a session hand-over ticket for `POST /ticket/redeem`, which lives **90 s** — as long as the network change's confirm window, since it is fetched right before the change; `expires_in` says which. `422` for a path that is not an API path (or `"session"`), `409 no-session` for a token. |
+ | `POST /ticket` with `confirm` **`self`** | `{path, confirm: true, password}` → `{ticket, expires_in}` — a **confirmed ticket** for a route that asks again even in a valid session (the key sheet, `GET /api/system/v1/radio/hmip/device-keys/export`, sent back in `X-Occulite-Confirm`). Single use, 60 s, bound to this session and path; never a download or hand-over ticket. It needs the account's password: a wrong one is `401 invalid-credentials` and counts like a failed login (the lockout). An account without a password, or any account while password login is off, gets `409 confirm-oidc` with the `url` to confirm at the provider; with neither, `409 no-confirmation`. With the login off (auth mode `off`) it is issued without a password. |
+diff --git a/internal/httpapi/auth.go b/internal/httpapi/auth.go
+index 5477cd8..2e00073 100644
+--- a/internal/httpapi/auth.go
++++ b/internal/httpapi/auth.go
+@@ -109,7 +109,8 @@ func SessionFrom(r *http.Request) *auth.Session {
+ 
+ // AuthAPI serves /api/auth/v1 and provides the middleware.
+ type AuthAPI struct {
+-	Store *auth.Store
++	Disabled DisabledFeatures
++	Store    *auth.Store
+ 	// HMSL keeps the consent to eQ-3's licence (occulited task 285): GET /state says a signed-in
+ 	// shell whether it must be given first; nil = never required.
+ 	HMSL *system.HMSL
+@@ -481,6 +482,13 @@ func open(path string) bool {
+ func (a *AuthAPI) Middleware(mux *http.ServeMux) http.Handler {
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		if !strings.HasPrefix(r.URL.Path, "/api/") || open(r.URL.Path) {
++			// The local addon installer uses its own credentials.
++			if len(a.Disabled) > 0 && strings.HasPrefix(r.URL.Path, "/api/") {
++				_, pattern := mux.Handler(r)
++				if a.Disabled.refuse(w, pattern) {
++					return
++				}
++			}
+ 			mux.ServeHTTP(w, r)
+ 			return
+ 		}
+@@ -524,6 +532,9 @@ func (a *AuthAPI) Middleware(mux *http.ServeMux) http.Handler {
+ 				return
+ 			}
+ 		}
++		if known && a.Disabled.refuse(w, pattern) {
++			return
++		}
+ 		// task 269: who and from where, for the Info lines of a change (auditlog.go)
+ 		c := &reqCaller{user: sess.User, remote: remote(r)}
+ 		r = r.WithContext(context.WithValue(context.WithValue(r.Context(), ctxKey{}, sess), callerKey{}, c))
+@@ -830,10 +841,17 @@ func (a *AuthAPI) state(w http.ResponseWriter, r *http.Request) {
+ 		// see whether the browser has it; the id is fixed, so the answer is the same each time)
+ 		sess := a.Store.EnsureAnonymous()
+ 		a.setCookie(w, r, sess.ID)
+-		writeJSON(w, 200, map[string]any{"setup_required": false, "authenticated": true, "user": sess.User, "role": sess.Role, "level": sess.Level, "account_id": sess.AccountID, "must_change_password": false, "sid": sess.ID, "legacy_sid": sess.Legacy, "auth_off": true, "hmsl_required": a.hmslRequired(), "hmsl_can_accept": true})
++		out := map[string]any{"setup_required": false, "authenticated": true, "user": sess.User, "role": sess.Role, "level": sess.Level, "account_id": sess.AccountID, "must_change_password": false, "sid": sess.ID, "legacy_sid": sess.Legacy, "auth_off": true, "hmsl_required": a.hmslRequired(), "hmsl_can_accept": true}
++		if len(a.Disabled) > 0 {
++			out["disabled_features"] = a.Disabled
++		}
++		writeJSON(w, 200, out)
+ 		return
+ 	}
+ 	out := map[string]any{"setup_required": a.Store.SetupRequired(), "authenticated": false}
++	if len(a.Disabled) > 0 {
++		out["disabled_features"] = a.Disabled
++	}
+ 	// openccu-lite task 519: the setup is the recovery's reset of the administrators - the
+ 	// welcome page says so and sets a reset administrator's password (no names: the page is
+ 	// public)
+diff --git a/internal/httpapi/features.go b/internal/httpapi/features.go
+new file mode 100644
+index 0000000..22ebc05
+--- /dev/null
++++ b/internal/httpapi/features.go
+@@ -0,0 +1,99 @@
++package httpapi
++
++import (
++	"fmt"
++	"maps"
++	"net/http"
++	"slices"
++	"strings"
++)
++
++// DisabledFeatures describes operations supplied elsewhere or unavailable in this
++// installation. The zero value leaves every route alone. Set once before serving.
++type DisabledFeatures []string
++
++// Each key names a route or subtree below /api/system/v1. Use the same
++// table to validate the flag and to decide which feature owns a request.
++var featurePaths = map[string]string{
++	"network":                  "network",
++	"wifi":                     "network",
++	"time":                     "network",
++	"firewall":                 "firewall",
++	"ssh":                      "remote-access",
++	"remote-access":            "remote-access",
++	"https":                    "certificates",
++	"certificate":              "certificates",
++	"services":                 "services",
++	"timers":                   "services",
++	"storage":                  "storage",
++	"hardware":                 "hardware",
++	"led":                      "hardware",
++	"leds":                     "hardware",
++	"reboot":                   "power",
++	"halt":                     "power",
++	"system-update":            "system-update",
++	"radio/firmware":           "radio-firmware",
++	"radio/lan-devices/search": "lan-discovery",
++	"radio/hb-rf-eth/find":     "lan-discovery",
++	"addons":                   "addon-management",
++	"catalog":                  "addon-management",
++	"addonctl":                 "addon-management",
++	"early-start":              "addon-management",
++	"legacy-session":           "addon-management",
++}
++
++func (d *DisabledFeatures) Add(list string) error {
++	known := slices.Collect(maps.Values(featurePaths))
++	names := strings.Split(list, ",")
++	for i, name := range names {
++		names[i] = strings.TrimSpace(name)
++		if !slices.Contains(known, names[i]) {
++			return fmt.Errorf("unknown feature %q", names[i])
++		}
++	}
++	for _, name := range names {
++		if !slices.Contains(*d, name) {
++			*d = append(*d, name)
++		}
++	}
++	return nil
++}
++
++// Match ServeMux's registered pattern, including for HEAD and escaped paths.
++// Keep inventory reads used outside the corresponding management pages.
++func systemFeature(pattern string) string {
++	method, path, _ := strings.Cut(pattern, " ")
++	path, ok := strings.CutPrefix(path, "/api/system/v1/")
++	if !ok {
++		return ""
++	}
++	switch path {
++	case "services", "addons", "addons/stream", "network", "time", "storage", "led", "led/state":
++		if method == "GET" {
++			return ""
++		}
++	}
++	// Walk whole path segments, from the most specific match to the root.
++	for {
++		if feature := featurePaths[path]; feature != "" {
++			return feature
++		}
++		i := strings.LastIndexByte(path, '/')
++		if i < 0 {
++			return ""
++		}
++		path = path[:i]
++	}
++}
++
++func (d DisabledFeatures) refuse(w http.ResponseWriter, pattern string) bool {
++	if len(d) == 0 {
++		return false
++	}
++	feature := systemFeature(pattern)
++	if !slices.Contains(d, feature) {
++		return false
++	}
++	writeJSON(w, http.StatusNotImplemented, apiError{Error: "unavailable", Message: feature + " is disabled on this installation"})
++	return true
++}
+diff --git a/internal/httpapi/features_test.go b/internal/httpapi/features_test.go
+new file mode 100644
+index 0000000..d0c927d
+--- /dev/null
++++ b/internal/httpapi/features_test.go
+@@ -0,0 +1,91 @@
++package httpapi
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/hobbyquaker/occulited/internal/auth"
++)
++
++func TestDisabledFeatures(t *testing.T) {
++	store, err := auth.Open(t.TempDir(), auth.Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	api := &AuthAPI{Store: store, Off: true}
++	if err := api.Disabled.Add("network,services,lan-discovery,addon-management"); err != nil {
++		t.Fatal(err)
++	}
++	mux := http.NewServeMux()
++	api.Register(mux)
++	(&SystemAPI{}).Register(mux)
++	srv := httptest.NewServer(api.Middleware(mux))
++	t.Cleanup(srv.Close)
++	st, _, body := do(t, srv, "GET", "/api/auth/v1/state", "", nil)
++	if st != 200 || !strings.Contains(body, `"disabled_features":["network","services","lan-discovery","addon-management"]`) {
++		t.Fatal(body)
++	}
++	for _, request := range []string{"POST /network", "GET /wifi", "GET /%77ifi", "POST /services/example/restart", "POST /radio/hb-rf-eth/find", "POST /radio/lan-devices/search", "POST /addons/install/local"} {
++		method, path, _ := strings.Cut(request, " ")
++		st, out, body := do(t, srv, method, "/api/system/v1"+path, "", nil)
++		if st != 501 || out["error"] != "unavailable" {
++			t.Errorf("%s: %d %s", request, st, body)
++		}
++	}
++	// Authentication still comes first on protected routes.
++	protected := &AuthAPI{Store: store, Disabled: api.Disabled}
++	w := httptest.NewRecorder()
++	protected.Middleware(mux).ServeHTTP(w, httptest.NewRequest("GET", "/api/system/v1/wifi", nil))
++	if w.Code != 401 {
++		t.Errorf("without a session: %d", w.Code)
++	}
++}
++
++func TestFeatureBoundaries(t *testing.T) {
++	for path, want := range map[string]string{
++		"GET /network": "", "GET /services": "", "GET /addons": "", "GET /log": "", "GET /status": "",
++		"PUT /radio/hb-rf-eth": "", "GET /radio/lan-devices": "", "GET /firmware": "", "GET /radio/firmware-other": "", "POST /factory-reset": "",
++		"POST /reboot/recovery": "power", "GET /system-update": "system-update",
++		"GET /radio/firmware": "radio-firmware", "GET /firewall": "firewall",
++		"PUT /ssh": "remote-access", "POST /certificate/test": "certificates",
++		"PUT /storage/trim": "storage", "POST /led/override": "hardware",
++	} {
++		pattern := strings.Replace(path, " /", " /api/system/v1/", 1)
++		if got := systemFeature(pattern); got != want {
++			t.Errorf("%s: got %q, want %q", path, got, want)
++		}
++		var disabled DisabledFeatures
++		if want != "" {
++			if err := disabled.Add(want); err != nil {
++				t.Error(err)
++			}
++		}
++	}
++}
++
++func TestFeaturePaths(t *testing.T) {
++	mux := http.NewServeMux()
++	(&SystemAPI{}).Register(mux)
++	routesMu.Lock()
++	defer routesMu.Unlock()
++	for path, feature := range featurePaths {
++		found := false
++		for pattern := range routeScopes {
++			_, route, _ := strings.Cut(pattern, " ")
++			base := "/api/system/v1/" + path
++			if (route == base || strings.HasPrefix(route, base+"/")) && systemFeature(pattern) == feature {
++				found = true
++				break
++			}
++		}
++		if !found {
++			t.Errorf("%s: no registered operation for %q", feature, path)
++		}
++	}
++	var disabled DisabledFeatures
++	if err := disabled.Add("network,unknown"); err == nil || len(disabled) != 0 {
++		t.Fatalf("invalid list partially applied: %v, %v", disabled, err)
++	}
++}
+diff --git a/internal/system/container.go b/internal/system/container.go
+index 181bb14..336091d 100644
+--- a/internal/system/container.go
++++ b/internal/system/container.go
+@@ -6,38 +6,50 @@ import (
+ 	"strings"
+ )
+ 
+-// Container says whether this box runs in a container and of which kind ("lxc", "docker", ...) or
+-// "" on a machine or a VM. openccu-lite has no container product (D-94, D-130); a system started in
+-// one anyway is still told apart, so the API does not offer what the host owns. Two sources, in
+-// this order:
+-//
+-//  1. /run/systemd/container: PID 1 writes it when it finds itself in a container (from the
+-//     container= variable in its own environment). World-readable, which is the point:
+-//     /proc/1/environ is 0400 root and the daemon runs as occulite.
+-//  2. /proc/1/environ, container=<kind>: readable when the daemon runs as root (development,
+-//     tests), the same variable PID 1 saw.
+-//
+-// What hangs on it: the network is the host's (the veth is configured by the container
+-// manager, so the Network page is read-only and writes /etc/config/netconfig for nobody), the
+-// clock is the host's (settimeofday is EPERM in an unprivileged container, there is no time
+-// daemon), and the rootfs is a template that is swapped on the host, so the D-31 update path
+-// - stage a file, arm the recovery, reboot - does not exist.
++// Container returns the kind reported by the runtime, or "" without evidence.
++// A daemon running without access to PID 1's environment can be given container=oci
++// directly. Never let the process environment leak into a different filesystem root.
++// Keep service management and LAN reachability independent of the runtime's name.
+ func (r Root) Container() string {
+-	if b, err := os.ReadFile(r.join("/run/systemd/container")); err == nil {
+-		if kind := strings.ToLower(strings.TrimSpace(string(b))); kind != "" {
++	if r.join("/") == "/" {
++		if kind := containerKind(os.Getenv("container")); kind != "" {
+ 			return kind
+ 		}
+ 	}
++	for _, path := range []string{"/run/host/container-manager", "/run/systemd/container"} {
++		if b, err := os.ReadFile(r.join(path)); err == nil {
++			if kind := containerKind(string(b)); kind != "" {
++				return kind
++			}
++		}
++	}
+ 	if b, err := os.ReadFile(r.join("/proc/1/environ")); err == nil {
+ 		for _, kv := range bytes.Split(b, []byte{0}) {
+-			if v, ok := strings.CutPrefix(string(kv), "container="); ok && strings.TrimSpace(v) != "" {
+-				return strings.ToLower(strings.TrimSpace(v))
++			if v, ok := bytes.CutPrefix(kv, []byte("container=")); ok {
++				if kind := containerKind(string(v)); kind != "" {
++					return kind
++				}
+ 			}
+ 		}
+ 	}
++	// Check engine markers last: an image can carry a stale .dockerenv.
++	for _, marker := range []struct{ path, kind string }{
++		{"/run/.containerenv", "podman"},
++		{"/.dockerenv", "docker"},
++	} {
++		if st, err := os.Lstat(r.join(marker.path)); err == nil && st.Mode().IsRegular() {
++			return marker.kind
++		}
++	}
+ 	return ""
+ }
+ 
++// Only the manager name belongs in Status. A marker may contain several lines.
++func containerKind(value string) string {
++	name, _, _ := strings.Cut(value, "\n")
++	return strings.ToLower(strings.TrimSpace(name))
++}
++
+ // HostManaged is the one question the API asks: does the host own the network, the clock and
+ // the rootfs of this box.
+ func (r Root) HostManaged() bool { return r.Container() != "" }
+diff --git a/internal/system/container_test.go b/internal/system/container_test.go
+index 1341836..340015d 100644
+--- a/internal/system/container_test.go
++++ b/internal/system/container_test.go
+@@ -29,6 +29,14 @@ func TestContainer(t *testing.T) {
+ 		{"PLATFORM=lxc alone", map[string]string{"VERSION": "VERSION=3.89.8.20260719\nPRODUCT=lxc_amd64\nPLATFORM=lxc\nVARIANT=lite\nLITE=1.0.0-alpha.0\n"}, ""},
+ 		{"PLATFORM=oci alone", map[string]string{"VERSION": "VERSION=1\nPRODUCT=oci_amd64\nPLATFORM=oci\n"}, ""},
+ 		{"an empty marker does not count", map[string]string{"run/systemd/container": "\n", "VERSION": "VERSION=1\nPRODUCT=ova\nPLATFORM=ova\n"}, ""},
++		{"manager file", map[string]string{"run/host/container-manager": "My-Manager\nextra\n"}, "my-manager"},
++		{"docker without environment", map[string]string{".dockerenv": ""}, "docker"},
++		{"podman without environment", map[string]string{"run/.containerenv": "engine=podman\n"}, "podman"},
++		{"nested markers", map[string]string{"run/.containerenv": "", ".dockerenv": ""}, "podman"},
++		{"PID 1 beats engine marker", map[string]string{"proc/1/environ": "container=lxc\x00", ".dockerenv": ""}, "lxc"},
++		{"explicit manager beats PID 1", map[string]string{"run/host/container-manager": "nspawn", "run/systemd/container": "lxc"}, "nspawn"},
++		{"empty manager falls through", map[string]string{"run/host/container-manager": "\n", ".dockerenv": ""}, "docker"},
++		{"unrelated process environment", map[string]string{"proc/1/environ": "mycontainer=docker\x00"}, ""},
+ 		{"nothing at all", map[string]string{}, ""},
+ 	}
+ 	for _, c := range cases {
+@@ -59,3 +67,23 @@ func TestStatusReportsContainer(t *testing.T) {
+ 		t.Fatalf("container = %q", s.Container)
+ 	}
+ }
++
++func TestContainerEnvironment(t *testing.T) {
++	t.Setenv("container", " OCI ")
++	if got := Root("/").Container(); got != "oci" {
++		t.Fatalf("explicit runtime: %q", got)
++	}
++	dir := t.TempDir()
++	if err := os.Mkdir(filepath.Join(dir, ".dockerenv"), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Mkdir(filepath.Join(dir, "run"), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink("../.dockerenv", filepath.Join(dir, "run/.containerenv")); err != nil {
++		t.Fatal(err)
++	}
++	if got := Root(dir).Container(); got != "" {
++		t.Fatalf("unrelated root or directory marker: %q", got)
++	}
++}
+diff --git a/internal/system/storage.go b/internal/system/storage.go
+index 609bb08..574855f 100644
+--- a/internal/system/storage.go
++++ b/internal/system/storage.go
+@@ -885,6 +885,11 @@ var (
+ )
+ 
+ func (s *Storage) kernelLines(ctx context.Context, now time.Time) ([]LogLine, bool) {
++	// A container shares the host's kernel. Even a readable log would
++	// attribute the host's I/O errors to this installation. A VM has its own.
++	if s.Root.HostManaged() {
++		return nil, false
++	}
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+ 	if !s.kernelAt.IsZero() && now.Sub(s.kernelAt) < kernelScanEvery && !now.Before(s.kernelAt) {
+diff --git a/internal/system/storage_test.go b/internal/system/storage_test.go
+index 7f1a99f..f72f85b 100644
+--- a/internal/system/storage_test.go
++++ b/internal/system/storage_test.go
+@@ -769,20 +769,24 @@ func TestStorageHealthSource(t *testing.T) {
+ 		st := &Storage{Root: Root(f.root), Now: func() time.Time { return storageNow }, Kernel: noKernelErrors,
+ 			Smartctl: counting(&calls, readSmartFixture(t, "sata-ssd-passed.json"), nil)}
+ 		rep := st.Report(context.Background())
+-		if rep.HealthSource != HealthHost || len(rep.Devices) != 1 || rep.Devices[0].Kind != "sata" || rep.Devices[0].Virtual || rep.Devices[0].Smart != nil || calls != 0 {
++		if rep.HealthSource != HealthHost || !rep.KernelLog || len(rep.Devices) != 1 || rep.Devices[0].Kind != "sata" || rep.Devices[0].Virtual || rep.Devices[0].Smart != nil || calls != 0 {
+ 			t.Fatalf("report: %+v, calls %d", rep, calls)
+ 		}
+ 	})
+ 
+-	t.Run("a container reads no SMART for the host's disks it lists", func(t *testing.T) {
++	t.Run("a container skips SMART and the host kernel log", func(t *testing.T) {
+ 		f := pi4Tree(t)
+ 		usbDisk(f, "Samsung ", "PSSD T7")
+ 		f.file("run/systemd/container", "lxc")
+ 		calls := 0
+-		st := &Storage{Root: Root(f.root), Now: func() time.Time { return storageNow }, Kernel: noKernelErrors,
++		st := &Storage{Root: Root(f.root), Now: func() time.Time { return storageNow },
++			Kernel: func(context.Context) ([]LogLine, error) {
++				t.Fatal("read the host kernel log")
++				return nil, nil
++			},
+ 			Smartctl: counting(&calls, readSmartFixture(t, "sata-ssd-passed.json"), nil)}
+ 		rep := st.Report(context.Background())
+-		if rep.HealthSource != HealthHost || rep.Verdict != StorageGood || rep.Devices[1].Smart != nil || calls != 0 {
++		if rep.HealthSource != HealthHost || rep.KernelLog || rep.Verdict != StorageGood || rep.Devices[1].Smart != nil || calls != 0 {
+ 			t.Fatalf("report: %+v, calls %d", rep, calls)
+ 		}
+ 	})
+diff --git a/internal/system/system.go b/internal/system/system.go
+index fe91dfd..0af14d1 100644
+--- a/internal/system/system.go
++++ b/internal/system/system.go
+@@ -106,7 +106,7 @@ type Status struct {
+ 	// shut down cleanly, with the time it was written. On OpenCCU monit read it and raised a
+ 	// ReGa alarm variable; there is no ReGa here, so the Status page is its consumer (D-41).
+ 	UncleanShutdown *UncleanShutdown `json:"unclean_shutdown,omitempty"`
+-	// Container: "lxc" (or "oci") when this box is one (task 34), empty on a machine or a VM.
++	// Container: the runtime name when detected, empty otherwise (task 34).
+ 	// The Status page's update section reads it: a container is updated by swapping the
+ 	// template on the host, not from inside.
+ 	Container string `json:"container,omitempty"`
+diff --git a/internal/system/thermal_test.go b/internal/system/thermal_test.go
+index 12452c6..867c16c 100644
+--- a/internal/system/thermal_test.go
++++ b/internal/system/thermal_test.go
+@@ -91,7 +91,20 @@ func TestReadTemperaturesNone(t *testing.T) {
+ 	if got := Root(root).ReadTemperatures("rpi4"); len(got) != 0 {
+ 		t.Errorf("container: %+v", got)
+ 	}
+-	r := &ThermalReader{Root: Root(root), Platform: "rpi4", Disks: func() []Temperature { return []Temperature{{ID: "disk:sda"}} }}
++	r := &ThermalReader{Root: Root(root), Platform: "rpi4",
++		Disks: func() []Temperature {
++			t.Fatal("read host disk temperatures")
++			return nil
++		},
++		Throttled: func(context.Context) (string, error) {
++			t.Fatal("queried host firmware")
++			return "", nil
++		},
++		Kernel: func(context.Context) ([]LogLine, error) {
++			t.Fatal("read host voltage history")
++			return nil, nil
++		},
++	}
+ 	if th := r.Read(context.Background()); th != nil {
+ 		t.Errorf("container: %+v", th)
+ 	}
+diff --git a/internal/system/trim.go b/internal/system/trim.go
+index 34e5f38..4d55f2d 100644
+--- a/internal/system/trim.go
++++ b/internal/system/trim.go
+@@ -276,7 +276,7 @@ func (t *Trim) read(ctx context.Context, q LogQuery) ([]LogLine, error) {
+ // kernelErrors counts the kernel's lines of this boot that say a card failed an erase or a
+ // discard, and a host's timeout or "card never left busy state" during the last run.
+ func (t *Trim) kernelErrors(ctx context.Context, s *TrimState) {
+-	if t.Log == nil {
++	if t.Log == nil || t.Root.HostManaged() {
+ 		return
+ 	}
+ 	lines, err := t.read(ctx, LogQuery{Kernel: true, Boot: "0", Contains: trimKernelGrep, Limit: 200})
+diff --git a/internal/system/trim_test.go b/internal/system/trim_test.go
+index 30a92b8..efba5e1 100644
+--- a/internal/system/trim_test.go
++++ b/internal/system/trim_test.go
+@@ -67,6 +67,18 @@ func trimService(active, result, status, start, exit string) string {
+ 		"\nExecMainStartTimestamp=" + start + "\nExecMainExitTimestamp=" + exit + "\nConditionResult=yes\nConditionTimestamp=" + start + "\n"
+ }
+ 
++func TestTrimInContainer(t *testing.T) {
++	b := newTrimBox(t, "4194304", "2199023255040")
++	put(t, string(b.root), "/.dockerenv", "")
++	b.show = trimTimerOn + trimService("inactive", "success", "0", "@1765512026", "@1765512030")
++	b.fstrim = []LogLine{{Message: "/: 1 KiB (1024 bytes) trimmed on /dev/mmcblk0p2"}}
++	b.kernel = []LogLine{{Message: "mmcblk0: error -110 sending erase command, status 0x900"}}
++	s := b.trim().State(context.Background())
++	if s.KernelErrors != 0 || s.LastRun == nil || len(s.LastRun.Output) != 1 {
++		t.Fatalf("want the local service output alone: %+v", s)
++	}
++}
++
+ func TestTrimStateOffNoRun(t *testing.T) {
+ 	b := newTrimBox(t, "4194304", "2199023255040")
+ 	b.show = trimTimerOff + trimService("inactive", "success", "0", "", "")
+diff --git a/ui/src/App.svelte b/ui/src/App.svelte
+index e0b8555..a795a5b 100644
+--- a/ui/src/App.svelte
++++ b/ui/src/App.svelte
+@@ -63,7 +63,7 @@
+     import LicensesPage from './pages/LicensesPage.svelte';
+     import HelpPage from './pages/HelpPage.svelte';
+     import UsersPage from './pages/UsersPage.svelte';
+-    import {auth, refresh} from './lib/auth.svelte';
++    import {auth, available, refresh} from './lib/auth.svelte';
+     import {answerThemeRequests} from './lib/theme.svelte';
+     import {onMount} from 'svelte';
+     import {readAddons} from './lib/addoncards';
+@@ -156,9 +156,14 @@
+     const keepPages = $derived(auth.loaded && auth.authenticated && !gated && !(auth.mustChangePassword && !onPage(router.path, '/account')));
+     // the page the route shows: '' for the login, the welcome page and the addon frames; any other
+     // path is Status, as before
++    const unavailable = $derived(!available(systemPageAt(router.path)?.id ?? '') ||
++        (router.path === '/addons' && !available('addon-management')));
++    $effect(() => {
++        if (keepPages && unavailable) untrack(() => replace('/system/interfaces'));
++    });
+     const activeKey = $derived.by(() => {
+         const p = router.path;
+-        if (!keepPages || onPage(p, '/login') || onPage(p, '/welcome') || onPage(p, '/licenses') || onPage(p, '/help') || p === RECOVERY_PATH || addonId !== '' || navId !== '') return '';
++        if (!keepPages || unavailable || onPage(p, '/login') || onPage(p, '/welcome') || onPage(p, '/licenses') || onPage(p, '/help') || p === RECOVERY_PATH || addonId !== '' || navId !== '') return '';
+         return KEPT.find((e) => e.match(p))?.key ?? 'status';
+     });
+     let visited = $state<string[]>([]);
+@@ -726,7 +731,7 @@
+             <a class="ol-iconlink" class:active={isActive('/account')} class:ol-authoff={auth.authOff} href="/account" use:link title={auth.authOff ? t('Login is off — anonymous administrator') : `${t('Account')}: ${auth.user}`} aria-label={t('Account')}><Icon name="user" size={18} /></a>
+             <a class="ol-iconlink" class:active={isActive('/settings')} href="/settings" use:link title={t('Settings')} aria-label={t('Settings')}><Icon name="settings" size={18} /></a>
+             <!-- task 60: reboot, halt, recovery - at the far right, for an administrator only -->
+-            {#if auth.role === 'admin'}<PowerMenu />{/if}
++            {#if auth.role === 'admin' && available('power')}<PowerMenu />{/if}
+         {/if}
+     </header>
+     {#if inRecovery.active}
+diff --git a/ui/src/lib/AddonMenu.svelte b/ui/src/lib/AddonMenu.svelte
+index 19af165..66df2cb 100644
+--- a/ui/src/lib/AddonMenu.svelte
++++ b/ui/src/lib/AddonMenu.svelte
+@@ -37,7 +37,7 @@
+     import Help from './Help.svelte';
+     import MenuPanel from './MenuPanel.svelte';
+     import SearchInput from './SearchInput.svelte';
+-    import {addonHref, ensureLegacySid} from './auth.svelte';
++    import {addonHref, available, ensureLegacySid} from './auth.svelte';
+     import {frames, closeAddon} from './frames.svelte';
+     import {browserFaviconDeps, resolveFavicon} from './favicon';
+     import {imageCandidates, type AddonImages} from './addonimages';
+@@ -66,9 +66,9 @@
+ 
+     // the dropdown's footer: administration *of* addons, not addons
+     // task 139: one page - the catalogue and the installed addons together
+-    const ADDON_PAGES = [
++    const addonPages = $derived(available('addon-management') ? [
+         {path: '/addons', label: 'Manage addons'},
+-    ];
++    ] : []);
+ 
+     // the preferences are loaded by the shell (App.svelte) since task 193: this menu is part of
+     // the top bar, which the App may hide, and the choices must outlive it
+@@ -242,7 +242,7 @@
+     }
+     const selectedAddon = $derived(rows.find((r) => r.nav !== undefined && r.nav.id === navId));
+     // an addon's settings page is not the management page, even though both are about addons
+-    const selectedAddonPage = $derived(addonId !== '' ? undefined : ADDON_PAGES.find((n) => isActive(n.path)));
++    const selectedAddonPage = $derived(addonId !== '' ? undefined : addonPages.find((n) => isActive(n.path)));
+     // a nav.d page that is no addon, shown in the shell's frame: it has no tab, so the button is active
+     const selectedLink = $derived(navId === '' ? undefined : links.find((e) => e.id === navId));
+     // the open addon has a tab of its own: that tab is active, not the button
+@@ -441,6 +441,7 @@
+             <span class="ol-newtab ol-menuclose" aria-hidden="true"></span>
+         {/if}
+     {/if}
++    {#if r.hasSettings || available('addon-management')}
+     <a
+         class="ol-newtab"
+         class:active={addonId === r.id}
+@@ -453,6 +454,7 @@
+             revealTick++;
+         }}><Icon name="settings" size={14} /></a
+     >
++    {/if}
+ {/snippet}
+ 
+ <!-- the pinned addons, tabs of their own in the user's order, before the Addons button (task 131,
+@@ -588,8 +590,8 @@
+                     {/each}
+                 </div>
+             {/if}
+-            {#if shownGroup.length + shownRest.length + shownLinks.length > 0}<div class="ol-menusep"></div>{/if}
+-            {#each ADDON_PAGES as n (n.path)}
++            {#if addonPages.length && shownGroup.length + shownRest.length + shownLinks.length > 0}<div class="ol-menusep"></div>{/if}
++            {#each addonPages as n (n.path)}
+                 <a href={n.path} use:link role="menuitem" class="ol-menuitem ol-menuitem-dotted" class:active={selectedAddonPage?.path === n.path} onclick={() => (open = false)}
+                     >{t(n.label)}{#if addonDot && n.path === '/addons'}<span class="ol-sysdot {addonDot}" role="img" aria-label={addonDot === 'error' ? t('Error') : t('Warning')} data-addon-dot={addonDot}></span>{/if}</a
+                 >
+diff --git a/ui/src/lib/HBRFETH.svelte b/ui/src/lib/HBRFETH.svelte
+index 7da9e0a..ca314c1 100644
+--- a/ui/src/lib/HBRFETH.svelte
++++ b/ui/src/lib/HBRFETH.svelte
+@@ -22,7 +22,7 @@
+         board?: Board; board_error?: string;
+     }
+ 
+-    let {admin = false}: {admin?: boolean} = $props();
++    let {admin = false, discovery = true}: {admin?: boolean; discovery?: boolean} = $props();
+     let view = $state<View | null>(null);
+     let field = $state('');
+     let busy = $state(false);
+@@ -104,7 +104,7 @@
+     {#snippet actions()}
+         <button type="button" class="hmm-button ol-icon-button" disabled={finding || busy} onclick={find} data-hb-find><Icon name="search" /> {finding ? t('Searching…') : t('Find boards')}</button>
+     {/snippet}
+-    <SectionHead id="hb-rf-eth" title={t('Network radio board (HB-RF-ETH)')} help={t('An HB-RF-ETH carries one radio module on the network; the system uses it like a module of its own. Give the board a fixed address (a DHCP reservation or a static address). There is no pairing: the system that connects last takes the board, so one board serves one system. Its firmware is updated on the board\'s own page.')} actions={admin ? actions : undefined} />
++    <SectionHead id="hb-rf-eth" title={t('Network radio board (HB-RF-ETH)')} help={t('An HB-RF-ETH carries one radio module on the network; the system uses it like a module of its own. Give the board a fixed address (a DHCP reservation or a static address). There is no pairing: the system that connects last takes the board, so one board serves one system. Its firmware is updated on the board\'s own page.')} actions={admin && discovery ? actions : undefined} />
+     <div class="hb-panel" data-hb-state={view.address === '' ? 'none' : view.connected ? 'connected' : 'retrying'}>
+         {#if view.address === ''}
+             <p class="ol-muted" data-hb-none>{t('No board is configured.')}</p>
+diff --git a/ui/src/lib/SystemMenu.svelte b/ui/src/lib/SystemMenu.svelte
+index 6aba574..e73a51b 100644
+--- a/ui/src/lib/SystemMenu.svelte
++++ b/ui/src/lib/SystemMenu.svelte
+@@ -36,6 +36,8 @@
+     import {SYSTEM_PAGES, matchPages, shortcutLabel, step, systemPageAt, type SystemPage} from './systemmenu';
+     import {closeSystemMenu, openSystemMenu, refreshDots, systemMenu} from './systemmenu.svelte';
+ 
++    import {available} from './auth.svelte';
++
+     let filter = $state('');
+     let panel = $state<HTMLElement | null>(null);
+     /** the panel is the phone's bottom sheet: no Ctrl key to hint at there */
+@@ -49,7 +51,7 @@
+     const labelsOf = (p: SystemPage) => translations(p.label);
+     // occulited task 261: the welcome wizard's row (task 255) left the menu - the Status page offers
+     // it while it is unfinished, the help page always; /welcome stays its path
+-    const shown = $derived(matchPages(filter, labelsOf));
++    const shown = $derived(matchPages(filter, labelsOf, SYSTEM_PAGES.filter((page) => available(page.id))));
+ 
+     function dotLabel(sev: 'error' | 'warning'): string {
+         return sev === 'error' ? t('Error') : t('Warning');
+diff --git a/ui/src/lib/auth.svelte.ts b/ui/src/lib/auth.svelte.ts
+index cf54313..5b6ada2 100644
+--- a/ui/src/lib/auth.svelte.ts
++++ b/ui/src/lib/auth.svelte.ts
+@@ -14,6 +14,7 @@ export interface AuthState {
+     // openccu-lite task 519: the setup is the recovery's reset of the administrators
+     accessReset: boolean;
+     authenticated: boolean;
++    disabledFeatures?: string[];
+     user: string;
+     role: 'admin' | 'user' | '';
+     /** task 78: the account's place on the ladder; '' for a token or before the state is loaded */
+@@ -61,9 +62,10 @@ export function isTokenSession(): boolean {
+ 
+ export async function refresh(): Promise<void> {
+     try {
+-        const s = await api.get<{setup_required: boolean; access_reset?: boolean; authenticated: boolean; user?: string; role?: 'admin' | 'user'; level?: AuthState['level']; account_id?: string; must_change_password?: boolean; sid?: string; legacy_sid?: string; auth_off?: boolean; public?: boolean; hmsl_required?: boolean; hmsl_can_accept?: boolean}>('/api/auth/v1/state');
++        const s = await api.get<{setup_required: boolean; disabled_features?: string[]; access_reset?: boolean; authenticated: boolean; user?: string; role?: 'admin' | 'user'; level?: AuthState['level']; account_id?: string; must_change_password?: boolean; sid?: string; legacy_sid?: string; auth_off?: boolean; public?: boolean; hmsl_required?: boolean; hmsl_can_accept?: boolean}>('/api/auth/v1/state');
+         auth.setupRequired = s.setup_required;
+         auth.accessReset = s.access_reset === true;
++        auth.disabledFeatures = s.disabled_features;
+         auth.authenticated = s.authenticated;
+         auth.user = s.user ?? '';
+         auth.role = s.role ?? '';
+@@ -182,3 +184,8 @@ window.addEventListener('ol:unauthenticated', (e) => {
+         auth.legacySid = '';
+     }
+ });
++
++// Older servers omit the list. Only an explicit restriction changes the UI.
++export function available(feature: string): boolean {
++    return !auth.disabledFeatures?.includes(feature);
++}
+diff --git a/ui/src/pages/FirmwarePage.svelte b/ui/src/pages/FirmwarePage.svelte
+index 5ba4e58..7e34d21 100644
+--- a/ui/src/pages/FirmwarePage.svelte
++++ b/ui/src/pages/FirmwarePage.svelte
+@@ -8,7 +8,7 @@
+     import {api, REQUEST_HEADER} from '../lib/api';
+     import {i18n, t} from '../lib/i18n.svelte';
+     import SystemTitle from '../lib/SystemTitle.svelte';
+-    import {auth} from '../lib/auth.svelte';
++    import {auth, available} from '../lib/auth.svelte';
+     import Loading from '../lib/Loading.svelte';
+     import Help from '../lib/Help.svelte';
+     import UploadProgress from '../lib/UploadProgress.svelte';
+@@ -507,14 +507,16 @@
+ <!-- the maintainer, 2026-09-19/20: the system update (from the Status page), the radio firmware
+      (from the Interfaces page) and the paired devices' firmware, each in a panel of its own -->
+ <!-- occulited B-68: the system update is an administrator's alone; for anyone else no empty panel -->
+-{#if admin}
++{#if admin && available('system-update')}
+     <!-- occulited task 123: the available update's warning edge, and the Status page's link target -->
+     <section class="ol-panel {warnEdgeOf(SYSTEM_UPDATE_WARNINGS)}" id="system-update" data-panel="system-update" {...warnForOf(SYSTEM_UPDATE_WARNINGS)}>
+         <SystemUpdate container={!!status?.container} platform={status?.version?.platform} />
+     </section>
+ {/if}
+ 
+-<WarnEdge ids={['radio-firmware', 'radio-module-unusable']}><RadioFirmware /></WarnEdge>
++{#if available('radio-firmware')}
++    <WarnEdge ids={['radio-firmware', 'radio-module-unusable']}><RadioFirmware /></WarnEdge>
++{/if}
+ 
+ <!-- task 40 (the maintainer, 2026-10-13): one device-firmware view instead of the paired devices, the
+      last run and the deployed bundles - one row per paired device type with one status, what cannot
+diff --git a/ui/src/pages/LANDevicesPage.svelte b/ui/src/pages/LANDevicesPage.svelte
+index 26474d5..3f3529a 100644
+--- a/ui/src/pages/LANDevicesPage.svelte
++++ b/ui/src/pages/LANDevicesPage.svelte
+@@ -11,7 +11,7 @@
+     import {onMount} from 'svelte';
+     import {pageLife} from '../lib/pagelife.svelte';
+     import {api, type Radio} from '../lib/api';
+-    import {auth} from '../lib/auth.svelte';
++    import {auth, available} from '../lib/auth.svelte';
+     import {ask, askText} from '../lib/dialog.svelte';
+     import {t} from '../lib/i18n.svelte';
+     import Loading from '../lib/Loading.svelte';
+@@ -188,13 +188,13 @@
+     <!-- task 218's network radio board, here since task 239 (the maintainer: "wouldnt it make sense
+          to move the hb-rf-eth config to the lan-devices page?"): a LAN device like the gateways,
+          after them - both carry a radio over the network - and before the access points -->
+-    <WarnEdge ids={['hb-rf-eth']}><HBRFETH {admin} /></WarnEdge>
++    <WarnEdge ids={['hb-rf-eth']}><HBRFETH {admin} discovery={available('lan-discovery')} /></WarnEdge>
+     <!-- task 217: the HmIP access points (HAP, DRAP) paired to HmIP-RF; shown while HmIP-RF is in
+          the interface list -->
+     <AccessPoints />
+     <!-- task 220: eQ-3's LAN devices as NetFinder finds them; an unconfigured gateway is taken into
+          the add form above -->
+-    <LANDevices {admin} onpick={pickGateway} />
++    {#if available('lan-discovery')}<LANDevices {admin} onpick={pickGateway} />{/if}
+ {/if}
+ 
+ <style>
+diff --git a/ui/test/e2e/runtime-features.spec.ts b/ui/test/e2e/runtime-features.spec.ts
+new file mode 100644
+index 0000000..6817074
+--- /dev/null
++++ b/ui/test/e2e/runtime-features.spec.ts
+@@ -0,0 +1,19 @@
++import {test, expect} from '@playwright/test';
++
++test('unavailable pages stay out of the menu and old bookmarks', async ({page}) => {
++    await page.route('**/api/auth/v1/state', async (route) => {
++        const response = await route.fetch();
++        await route.fulfill({response, json: {...await response.json(), disabled_features: ['network', 'services', 'system-update', 'radio-firmware']}});
++    });
++    await page.goto('/network');
++    await expect(page).toHaveURL(/\/system\/interfaces$/);
++    await page.locator('.ol-systab').click();
++    const menu = page.locator('.ol-sysmenu');
++    await expect(menu).toBeVisible();
++    await expect(menu.getByText('Network', {exact: true})).toHaveCount(0);
++    await expect(menu.getByText('Services', {exact: true})).toHaveCount(0);
++    await expect(menu.getByText('Firewall', {exact: true})).toBeVisible();
++    await menu.getByText('Updates', {exact: true}).click();
++    await expect(page.locator('#device-firmware')).toBeVisible();
++    await expect(page.locator('#system-update')).toHaveCount(0);
++});

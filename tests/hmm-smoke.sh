@@ -52,10 +52,18 @@ docker exec "$manager" /bin/sh /opt/hmm/run.sh --healthcheck || { docker logs "$
 # The account and cookie file are isolated in the temporary test instance.
 request -f -c /tmp/hmm-cookie -H 'Content-Type: application/json' \
     -d '{"username":"testadmin","password":"Integration-Test-Only-42!"}' "$url/api/auth/v1/setup" >/dev/null
-request -f "$url/api/meta/v1/version" | jq -e '.capabilities.lan_discovery == false' >/dev/null
+request -fb /tmp/hmm-cookie "$url/api/auth/v1/state" |
+    jq -e '.disabled_features | contains(["lan-discovery", "power", "addon-management"])' >/dev/null
+request -fb /tmp/hmm-cookie "$url/api/system/v1/storage" |
+    jq -e '.kernel_log == false and .health_source == "host"' >/dev/null
+if docker logs "$core" 2>&1 | grep -q 'storage: the kernel log could not be read'; then
+    echo "Storage monitoring attempted to read the host kernel log" >&2
+    exit 1
+fi
 test "$(request -b /tmp/hmm-cookie -H 'X-Occulite-Request: 1' -X POST -o /dev/null -w '%{http_code}' \
     "$url/api/system/v1/radio/lan-devices/search")" = 501
-request -fb /tmp/hmm-cookie "$url/api/system/v1/addons" | grep -q '"id":"hmm"'
+request -fb /tmp/hmm-cookie "$url/api/system/v1/addons" |
+    jq -e 'any(.addons[]; .id == "hmm" and .enabled and .running)' >/dev/null
 request -fb /tmp/hmm-cookie "$url/api/system/v1/nav" | grep -q '/addons/hmm/'
 request -fb /tmp/hmm-cookie "$url/addons/hmm/" | grep -iq 'homematic'
 test "$(request -b /tmp/hmm-cookie -H 'X-Occulite-Request: 1' -X POST -o /dev/null -w '%{http_code}' "$url/api/system/v1/reboot")" = 501

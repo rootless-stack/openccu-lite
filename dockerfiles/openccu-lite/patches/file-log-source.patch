@@ -1,0 +1,863 @@
+diff --git a/cmd/occulited/args.go b/cmd/occulited/args.go
+index 96eab72..3caeef8 100644
+--- a/cmd/occulited/args.go
++++ b/cmd/occulited/args.go
+@@ -54,2 +54,3 @@ type daemonOptions struct {
+ 	config, listen, stateDir, log, root, sessionDir, helperSocket string
++	logDirectory                                                  string
+ 	version                                                       bool
+@@ -65,2 +66,3 @@ func parseDaemonArgs(args []string, out io.Writer) (daemonOptions, error) {
+ 	fs.StringVar(&o.stateDir, "state-dir", "", "override the state directory")
++	fs.StringVar(&o.logDirectory, "log-directory", "", "read the Log page from a directory of CRI *.log files")
+ 	fs.StringVar(&o.log, "log", "auto", "where to log: auto (the journal when stderr is on it, else text), journal, text")
+diff --git a/cmd/occulited/args_test.go b/cmd/occulited/args_test.go
+index a19cbba..fa47b40 100644
+--- a/cmd/occulited/args_test.go
++++ b/cmd/occulited/args_test.go
+@@ -82,6 +82,17 @@ func TestPickCommandAndDaemonArgs(t *testing.T) {
+ 	}
+ }
+ 
++func TestLogDirectory(t *testing.T) {
++	opts, err := parseDaemonArgs(nil, io.Discard)
++	if err != nil || opts.logDirectory != "" {
++		t.Fatalf("default log source: %+v %v", opts, err)
++	}
++	opts, err = parseDaemonArgs([]string{"--log-directory", "/run/service-logs"}, io.Discard)
++	if err != nil || opts.logDirectory != "/run/service-logs" || opts.log != "auto" {
++		t.Fatalf("log input and output: %+v %v", opts, err)
++	}
++}
++
+ // B-5: root is refused where the helper setup is (its socket or its unit), allowed without it.
+ func TestRefuseRootDaemon(t *testing.T) {
+ 	dir := t.TempDir()
+diff --git a/cmd/occulited/main.go b/cmd/occulited/main.go
+index 562a71f..ebe8a65 100644
+--- a/cmd/occulited/main.go
++++ b/cmd/occulited/main.go
+@@ -619,6 +619,10 @@ func run(opts daemonOptions) error {
+ 	} else {
+ 		log.Warn("init: no systemd - development mode: services and addons are read-only (no init control, no install or removal)")
+ 	}
++	// The file source is opt-in. Keep the system journal for internal diagnostics.
++	if opts.logDirectory != "" {
++		logReader = system.FileLog{Dir: opts.logDirectory}
++	}
+ 	// D-35: an update from OpenCCU leaves /etc/config/homematic.regadom behind; on the first boot
+ 	// with an empty store the names, rooms and functions in it become the store, once the addons
+ 	// known to run here are named (ported addons keep their ReGa path, which the scan would
+diff --git a/docs/file-logs.md b/docs/file-logs.md
+new file mode 100644
+index 0000000..8979715
+--- /dev/null
++++ b/docs/file-logs.md
+@@ -0,0 +1,35 @@
++# Service logs from files
++
++A supervisor or log collector can supply the Log page without running a journal.
++Start the daemon with `occulited --log-directory /run/service-logs`. Omit the
++flag for the usual journal or syslog reader. This option selects the input for
++log queries and downloads. It leaves the daemon's own output (`--log`) alone.
++
++Give the daemon read-only access to a dedicated directory containing
++`<service>.log` files. Only put messages there that a user with `logs:read`
++may see. The writer owns rotation and retention. No engine socket is needed.
++
++Use one newline-terminated CRI record per line, for example in `worker.log`:
++
++```text
++2026-03-04T20:01:00Z stdout F ready
++2026-03-04T20:02:00Z stderr P level=WARN connection
++2026-03-04T20:02:00Z stderr F  lost
++```
++
++The timestamp is RFC 3339 with optional fractional seconds. A final record
++(`F`) completes the partial records (`P`) on its own stream. The file stem is
++both unit and tag. The stream is the facility. Severity comes from a leading
++`level=` field, slog text or a JSON level and otherwise defaults to info.
++Docker's json-file format needs a collector that converts it to CRI.
++
++`GET /api/system/v1/log?unit=worker` returns `source: "files"`. Each query
++and download reads the last 256 KiB of each matching regular file. It skips
++incomplete trailing lines, malformed records and symbolic links. A missing
++directory gives an empty result. Pages are ordered by timestamp, service and
++file offset. A cursor can lose its place across rotation or truncation.
++Time filters accept epoch seconds prefixed by @, dates and relative spans
++such as `-1h`. The UI polls. There is no live journal stream, kernel log or
++history by boot. File queries and downloads never fall back to `dmesg`.
++Storage health and other background diagnostics select their own inputs.
++Setting the log directory alone does not disable host monitoring.
+diff --git a/docs/system-api.md b/docs/system-api.md
+index 56d6526..b3ceb82 100644
+--- a/docs/system-api.md
++++ b/docs/system-api.md
+@@ -321,7 +321,7 @@ manifest declares `ui.fullscreen` (`fullscreen` on `GET /addons`), the addon's p
+ | `GET /radio/device-descriptions` **`system:read`** | Rfd's device description directory `/firmware/rftypes` as the image mounts it writable at boot (`occu-extension-dirs.service`, `lite-extension-dirs`): `{path, available, mode, entries, image, added, replaced, removed, state}`. `available` says the image has the unit (the script is there); without it the rest means nothing. `mode` is `overlay` (the image's directory as the lower layer, upper and work on the userfs under `state`, `/usr/local/etc/config/extensions/rftypes`), `copy` (a kernel without overlayfs: a copy of the image's files on the userfs bound over the directory, refreshed from the image at every boot) or `none` (not mounted). `entries` is what rfd sees, `image` how many entries the image's directory had when the unit mounted it (its `image-names` file, written before the mount hides the lower layer), `added` the writable layer's names the image does not have (the addons' links), `replaced` image names the layer shadows with a file or link of its own, `removed` image names the layer hides (an overlay whiteout) or the copy lacks — the next boot puts those back. Read by occulited itself, no helper call. **`addons`** (occulited task 200, absent when none): the addons whose manifest's `devices` the system placed, `[{id, rftypes, hs485types, pictures, entries, device_types}]` - how many descriptions (`hs485types`: BidCos-Wired descriptions in `/firmware/hs485types`, occulited task 246), pictures and device database entries each, and the type ids its descriptions support; from the helper's records in `/usr/local/etc/config/addon-devicedata/`. **`pictures`**: the image's picture directories `/www/config/img/devices/{50,250}` are writable extension directories too, so an addon's device pictures can be added (images after 2.1.0-dev.0). The Interfaces page's *Device descriptions* section. |
+ | `POST /radio/device-descriptions/reset` **`system:write`** | The image's files win again — `lite-extension-dirs reset /firmware/rftypes` through the helper (unmount, the whiteouts and the replacements of image names removed from the writable layer, the additions kept, mounted again), then rfd restarted when it runs (it reads the directory at its start only). Answers the `GET` view with `restarted: true` when rfd was restarted; 422 `device-descriptions` with the script's words when the unmount is refused (busy) or the image has no unit. |
+ | `GET /services/{id}/unit`, `PUT /services/{id}/unit` **`system:read` / `system:write`** | **Edit a unit on a read-only rootfs**, systemd only (busybox answers 501). `GET` returns `{unit, effective, override, path}`: `effective` is `systemctl cat` — every fragment and drop-in systemd applies — and `override` is the drop-in occulited keeps for it, empty when none. `PUT {"override": "..."}` stores the text under `<state-dir>/unit-overrides/<unit>.conf` on the userfs, writes it to `/run/systemd/system/<unit>.d/50-occulite.conf` through the privilege helper, and `daemon-reload`s; an empty override removes both. The stored overrides are re-applied at every start, because `/run` does not survive a boot — the same mechanism as the enable/disable switch. **What is edited is the override, not the unit file**: a drop-in adds and overrides directives and cannot delete them, and list-valued ones (`ExecStart=`, `Environment=`, `After=`) accumulate unless reset with an empty assignment first — so the page shows the effective unit read-only and edits the override, as `systemctl edit` does. `id` may be a service id, a `.service` or a `.timer`. The override must carry a `[Section]` header and is capped at 64 KiB; systemd itself is the authority on the directives. The shipped unit is never written, so a firmware update brings its new units intact. |
+-| `GET /log[?tag=&unit=&severity=&since=&until=&q=&limit=&kernel=&boot=&run=&before=&after=&head=]` **`logs:read`** | Log lines, newest last, filtered by tag (`occulited`, `rfd`, an addon), unit, severity (at least), substring — the filters combine (a unit **and** a tag narrow each other). `source` says where they come from: `syslog` (busybox `/var/log/messages`, `unit` and `since` ignored) or `journald` (`journalctl -o json`; `unit` is a unit name without `.service`, `since`/`until` any `journalctl --since`/`--until` expression such as `-1h`, `2026-09-06 12:00`, `@1757350800` (epoch seconds — what the UI sends for a picked range, so the browser's and the system's time zones cannot disagree); lines carry `unit`, an RFC 3339 `timestamp` and the journal `cursor`). `occulited` itself logs there when its stderr is not a terminal (`--log auto|stderr|syslog`; under systemd the unit's stderr is the journal). **`kernel`** picks the Log page's source: absent is every message, **`kernel=0`** everything but the kernel's (the other journal transports as journalctl matches, `_TRANSPORT=journal`, `stdout`, `syslog`, `driver` and `audit` — journalctl ORs matches on one field and ANDs them with `-u`, `-t` and `-p`, measured on the x86_64 VM: 775 lines plus the boot's 654 kernel lines are its 1429; busybox syslog is that already), and **`kernel=1`** is the kernel log: on journald the kernel transport (`journalctl -k`, this boot unless `boot` says otherwise); elsewhere the ring buffer through `dmesg -r`, `source: dmesg` — this boot only, as far back as the buffer holds, filtered by tag, severity and text, the rest ignored. A systemd system whose journal holds no kernel line of this boot at all (a container, where journald does not read the kernel's messages) answers with the ring buffer too when `dmesg` is allowed there; a filter that matched nothing is not that case — the journal is asked once more without the filters first. **`boot`** narrows the lines to one boot of the journal (`journalctl --boot=`): a boot id of 32 hex digits (upper case and `/proc`'s UUID form with dashes are taken), `0` for this boot or `-N` for the Nth before it; absent means every boot the journal holds (the kernel log: this boot). **An offset is resolved to the boot's id** through the list `GET /boots` keeps, and journalctl gets that id (on a system without a real-time clock whose journal is kept, the running boot's first entry carries the image's date, and `journalctl -b -1` found no boot while `--list-boots` listed one at `-1`); an offset the list does not hold, or a list that cannot be read, goes to journalctl as it came. `/log/stream` and `/log/download` resolve it the same way. A positive offset, which journalctl counts from the oldest boot, and anything else is `422 invalid`. Busybox syslog ignores `boot`; dmesg has no lines for another boot. Every line carries **`monotonic_us`**, the time since its boot began in microseconds: for a kernel line the kernel's own stamp (`_SOURCE_MONOTONIC_TIMESTAMP`, what dmesg prints as `[   12.345678]`; journald reads the early messages seconds later) - 0 as well, which the JSON leaves out (the kernel prints its first messages at `[0.000000]`) - otherwise journald's `__MONOTONIC_TIMESTAMP`. **A kernel line's `time` and `timestamp`** are its boot's start plus that stamp, not the moment journald read it (the Pi 4's first kernel lines said 13 March): this boot began now − `/proc/uptime`, an earlier boot at its last entry's `__REALTIME_TIMESTAMP` less its `__MONOTONIC_TIMESTAMP` (`journalctl -n 1 --boot=<id>`, once per boot per read, at most 16); a boot that cannot be looked up keeps journald's time. `/log/stream` and `/log/download` place them the same way. **`run`** is one run's lines - a radio firmware flash or an ACME attempt, by the `run_id` its attempt names: the journalctl match `OCCULITE_RUN_ID=<run_id>`, ANDed with the other filters; on busybox syslog the lines whose message carries `run_id=<run_id>` (occulited writes a run's lines into its own log there, the id as an attribute). Anything but a run id (`YYYYMMDDThhmmss-` and eight hex digits, the run's start in UTC) is `422 invalid`, since it becomes a journalctl match. A run the log holds no line of answers `run_missing: true` as well - in a RAM journal a run from before the last boot is gone, and the pages say so for a run that has finished. **The pages** (task 178): a read is the newest `limit` entries (500 without a limit; the Log page asks for 200 first, so a filter chosen is on screen at once, and for 1000 a page while scrolling), and the answer says whether the log goes on past the page: **`older`** - there are entries older than the first line answered - and **`newer`** - entries newer than the last one at the moment of the read (the reader is asked for one entry more than the page and it is cut). **`before=<cursor>`** is the `limit` entries older than a line's `cursor` (journald: `journalctl -r --after-cursor=`, turned oldest first again; the ring buffer: the line's place in it, or its stamp when the buffer has moved past it), **`after=<cursor>`** the `limit` entries newer than it, **`head=1`** the oldest `limit` entries of the boot or the range (`journalctl -n +N`); one of the three at most, or `422 invalid`, as is a cursor that is not one (a journal cursor `s=…;i=…;b=…;m=…;t=…;x=…`, or a dmesg line's `<monotonic_us>/<k>`, `k` its ordinal among the lines with that stamp). A cursor the journal cannot seek to is journalctl's error in `error`; one the ring buffer does not know is an empty page. So the whole boot is read in pages: the tail, then `before=` the first line's cursor until `older` is false; or `head=1`, then `after=` the last line's cursor until `newer` is false. A read that fails answers 200 with no lines, `error` and `source`. A read costs its entries - journalctl is asked for the fields of a line alone (`--output-fields=`), not for every field of the entry - and it ends with its request: a client that closes the request ends its journalctl too. **A read ends after 20 s**; one that has no line by then answers `error` with **`error_code: "timeout"`** (the Log page says so in its words and offers to try again). **Every boot with the journal's copies on a stick or a share** (`boot` absent, not the kernel log, copies of an earlier boot in their boot folders) is read **boot by boot**, not as one journalctl over every copy: the newest page from the running boot's files first (the RAM journal, this boot's folder and a folder that is not a boot's), and an earlier boot's folder only while the page is not full, newest boot first (by the last entry in its files' headers); `before=` starts in the cursor's boot (its `b=`) and reads on into the boots before it the same way, `head=1` and `after=` walk the other way. The boots follow each other in the answer in that order, each in journalctl's order. A boot whose files' headers lie wholly outside `since`/`until` (in the forms `-60s`, `-5min`, `-2h`, `@<epoch>`) is not opened. Once the page has a line, a walk that has taken 2 s - or reaches the 20 s - answers with the lines it has and `older: true` (`newer: true` reading forward) although the page is short; the next page by cursor reads on from there. when the journal's copies are on a share (or a stick) that is mounted and the system's own user cannot read them (a root-squashed NFS export), a journald read (not following) answers **`copies_unreadable: {path, error, hint}`** as well: the lines are the RAM journal alone, and the Log page says so. |
++| `GET /log[?tag=&unit=&severity=&since=&until=&q=&limit=&kernel=&boot=&run=&before=&after=&head=]` **`logs:read`** | Log lines, newest last, filtered by tag (`occulited`, `rfd`, an addon), unit, severity (at least), substring — the filters combine (a unit **and** a tag narrow each other). `source` says where they come from: [`files`](file-logs.md) (opt-in CRI records), `syslog` (busybox `/var/log/messages`, `unit` and `since` ignored) or `journald` (`journalctl -o json`; `unit` is a unit name without `.service`, `since`/`until` any `journalctl --since`/`--until` expression such as `-1h`, `2026-09-06 12:00`, `@1757350800` (epoch seconds — what the UI sends for a picked range, so the browser's and the system's time zones cannot disagree); lines carry `unit`, an RFC 3339 `timestamp` and the journal `cursor`). `occulited` itself logs there when its stderr is not a terminal (`--log auto|stderr|syslog`; under systemd the unit's stderr is the journal). **`kernel`** picks the Log page's source: absent is every message, **`kernel=0`** everything but the kernel's (the other journal transports as journalctl matches, `_TRANSPORT=journal`, `stdout`, `syslog`, `driver` and `audit` — journalctl ORs matches on one field and ANDs them with `-u`, `-t` and `-p`, measured on the x86_64 VM: 775 lines plus the boot's 654 kernel lines are its 1429; busybox syslog is that already), and **`kernel=1`** is the kernel log: on journald the kernel transport (`journalctl -k`, this boot unless `boot` says otherwise); elsewhere the ring buffer through `dmesg -r`, `source: dmesg` — this boot only, as far back as the buffer holds, filtered by tag, severity and text, the rest ignored. A systemd system whose journal holds no kernel line of this boot at all (a container, where journald does not read the kernel's messages) answers with the ring buffer too when `dmesg` is allowed there; a filter that matched nothing is not that case — the journal is asked once more without the filters first. **`boot`** narrows the lines to one boot of the journal (`journalctl --boot=`): a boot id of 32 hex digits (upper case and `/proc`'s UUID form with dashes are taken), `0` for this boot or `-N` for the Nth before it; absent means every boot the journal holds (the kernel log: this boot). **An offset is resolved to the boot's id** through the list `GET /boots` keeps, and journalctl gets that id (on a system without a real-time clock whose journal is kept, the running boot's first entry carries the image's date, and `journalctl -b -1` found no boot while `--list-boots` listed one at `-1`); an offset the list does not hold, or a list that cannot be read, goes to journalctl as it came. `/log/stream` and `/log/download` resolve it the same way. A positive offset, which journalctl counts from the oldest boot, and anything else is `422 invalid`. Busybox syslog ignores `boot`; dmesg has no lines for another boot. Every line carries **`monotonic_us`**, the time since its boot began in microseconds: for a kernel line the kernel's own stamp (`_SOURCE_MONOTONIC_TIMESTAMP`, what dmesg prints as `[   12.345678]`; journald reads the early messages seconds later) - 0 as well, which the JSON leaves out (the kernel prints its first messages at `[0.000000]`) - otherwise journald's `__MONOTONIC_TIMESTAMP`. **A kernel line's `time` and `timestamp`** are its boot's start plus that stamp, not the moment journald read it (the Pi 4's first kernel lines said 13 March): this boot began now − `/proc/uptime`, an earlier boot at its last entry's `__REALTIME_TIMESTAMP` less its `__MONOTONIC_TIMESTAMP` (`journalctl -n 1 --boot=<id>`, once per boot per read, at most 16); a boot that cannot be looked up keeps journald's time. `/log/stream` and `/log/download` place them the same way. **`run`** is one run's lines - a radio firmware flash or an ACME attempt, by the `run_id` its attempt names: the journalctl match `OCCULITE_RUN_ID=<run_id>`, ANDed with the other filters; on busybox syslog the lines whose message carries `run_id=<run_id>` (occulited writes a run's lines into its own log there, the id as an attribute). Anything but a run id (`YYYYMMDDThhmmss-` and eight hex digits, the run's start in UTC) is `422 invalid`, since it becomes a journalctl match. A run the log holds no line of answers `run_missing: true` as well - in a RAM journal a run from before the last boot is gone, and the pages say so for a run that has finished. **The pages** (task 178): a read is the newest `limit` entries (500 without a limit; the Log page asks for 200 first, so a filter chosen is on screen at once, and for 1000 a page while scrolling), and the answer says whether the log goes on past the page: **`older`** - there are entries older than the first line answered - and **`newer`** - entries newer than the last one at the moment of the read (the reader is asked for one entry more than the page and it is cut). **`before=<cursor>`** is the `limit` entries older than a line's `cursor` (journald: `journalctl -r --after-cursor=`, turned oldest first again; the ring buffer: the line's place in it, or its stamp when the buffer has moved past it), **`after=<cursor>`** the `limit` entries newer than it, **`head=1`** the oldest `limit` entries of the boot or the range (`journalctl -n +N`); one of the three at most, or `422 invalid`, as is a cursor that is not one (a journal cursor `s=…;i=…;b=…;m=…;t=…;x=…`, or a dmesg line's `<monotonic_us>/<k>`, `k` its ordinal among the lines with that stamp). A cursor the journal cannot seek to is journalctl's error in `error`; one the ring buffer does not know is an empty page. So the whole boot is read in pages: the tail, then `before=` the first line's cursor until `older` is false; or `head=1`, then `after=` the last line's cursor until `newer` is false. A read that fails answers 200 with no lines, `error` and `source`. A read costs its entries - journalctl is asked for the fields of a line alone (`--output-fields=`), not for every field of the entry - and it ends with its request: a client that closes the request ends its journalctl too. **A read ends after 20 s**; one that has no line by then answers `error` with **`error_code: "timeout"`** (the Log page says so in its words and offers to try again). **Every boot with the journal's copies on a stick or a share** (`boot` absent, not the kernel log, copies of an earlier boot in their boot folders) is read **boot by boot**, not as one journalctl over every copy: the newest page from the running boot's files first (the RAM journal, this boot's folder and a folder that is not a boot's), and an earlier boot's folder only while the page is not full, newest boot first (by the last entry in its files' headers); `before=` starts in the cursor's boot (its `b=`) and reads on into the boots before it the same way, `head=1` and `after=` walk the other way. The boots follow each other in the answer in that order, each in journalctl's order. A boot whose files' headers lie wholly outside `since`/`until` (in the forms `-60s`, `-5min`, `-2h`, `@<epoch>`) is not opened. Once the page has a line, a walk that has taken 2 s - or reaches the 20 s - answers with the lines it has and `older: true` (`newer: true` reading forward) although the page is short; the next page by cursor reads on from there. when the journal's copies are on a share (or a stick) that is mounted and the system's own user cannot read them (a root-squashed NFS export), a journald read (not following) answers **`copies_unreadable: {path, error, hint}`** as well: the lines are the RAM journal alone, and the Log page says so. |
+ | `GET /log/stream[?…]` **`logs:read`** | journald only: the same filters as `/log` (`kernel`, `boot` and `run` included, `422 invalid` for a bad boot or run; an earlier boot has nothing new to follow), streamed as Server-Sent Events (`data: <line JSON>`), `limit` lines of history first (`0` = none) and then every new entry until the client closes. While the journal is quiet the stream carries a comment line (`: ping`) every 15 s, which an `EventSource` ignores: the proxy in front notices by it that the client has gone, and the stream and its `journalctl -f` end. **`after=<cursor>`** (task 178) replays the entries since that cursor first (`journalctl --after-cursor=`), so a stream opened after a page joins it without a gap; `before` and `head` are `422 invalid` here. When the journal moves while the stream is open - a new machine ID, the switch from RAM to persistent - the stream goes on after its last line, without a gap and without a line twice (B-140: a running `journalctl -f` does not follow such a move by itself; the daemon notices it within about 10 s and starts it again). Busybox answers 501; the UI polls `/log` there. |
+ | `GET /log/download[?tag=&unit=&severity=&since=&until=&q=&kernel=&boot=&run=&format=text\|json]` **`logs:read`** | A GET like `/log`: the log as a file — the shell fetches it with a one-time ticket (`?ticket=`), never with the session in the URL. `/log`'s filters without its `limit` (a `limit` is ignored), always oldest first; with no range everything the journal holds (journald) or the whole `/var/log/messages` (busybox, where `unit`, `since` and `until` are ignored as on `/log`; its rotated generations are not part of it). `format=text` (the default) answers `text/plain; charset=utf-8`, one line per entry in `journalctl -o short-iso`'s shape: `2026-09-12T11:05:30+02:00 <host> <tag or unit>[<pid>]: <message>` — the offset with a colon, as systemd 258 prints it; the tag is the syslog identifier journalctl shows, the unit only where there is none; the further lines of a multi-line message indented under its start, so a line at the left edge is always a new entry. A busybox line keeps its own time (`Sep  6 03:46:30`, no year) and leaves out `facility.severity`; a line syslogd did not format is its text alone. `format=json` answers `application/x-ndjson`, `/log`'s line objects one per line. `Content-Disposition: attachment; filename="<host>-log-<from>-<to>.<txt\|jsonl>"` with times as `2026-09-12T1130` in the system's zone: a range open at its end runs to the download time, one open at its start is `until-<to>`, no range (always on busybox) is the download time alone; an expression the name cannot resolve stands in it reduced to letters, digits, dots and dashes. `kernel=1` downloads the kernel log — on busybox the ring buffer — and names the file `<host>-kernel-…`, `kernel=0` names it `<host>-system-…` (journald); a `boot` of the journal adds `-boot-<the id's first eight digits>` (an offset as `minus1`) after `log` or `kernel`. With the journal's copies on a stick or a share, every boot is one journalctl per boot, oldest first (as `/log`'s walk; a boot wholly outside `since`/`until` is not opened). The entries go from `journalctl -o json` (or the file) to the response one at a time — the journal is never held in memory — and the headers go out before the first entry. **The file stops at 50 MB** and then ends with a cut line — text `-- Cut off here: the download stops at 50 MB. … --`, JSON `{"cut":"limit","limit_bytes":52428800,"message":"…"}`; a read that fails midway (journalctl exiting non-zero, an unparsable `since`) ends the same way with `"cut":"error"` and the reason in the message, so a cut file never passes for a complete one. `422 invalid` for another `format`, a bad `boot` or a bad `run`, `501 unsupported` where the log reader cannot export. Authentication as on every route: either session cookie or the `Authorization` header — a plain browser link from a session without a cookie carries the one-time ticket, never a `?sid=` (refused since openccu-lite task 260). |
+ | `GET /support-bundle[?parts=&addresses=redact\|keep&ips=redact\|keep]` **`logs:read`** (+ **`system:read`** for every part but the journals: without it a bundle without `parts` holds the journals only, and another part asked for by name is `403`) | Occulited task 265: the support bundle, a zip (`support-bundle-<time>.zip`) for a bug report - the shell fetches it with a one-time ticket like `/log/download`. `parts` is comma-separated, empty = all: `journal` (this boot, `journal/this-boot.txt`), `journal-previous` (`journal/previous-boot.txt`; each journal cut at 20 MB with a closing line; one the journal does not hold - a journal in RAM keeps the running boot only - says so in its one line), `versions` (`versions/status.json`, `addons.json`, `warnings.json`: the answers of `/status`, `/addons`, `/warnings`), `units` (`units/services.json`, `timers.json`), `config` (`config/occulited.json` and the answers of `/radio`, `/radio/connections`, `/radio/lan-gateways`, `/hmipserver/settings`, `/network`, `/time`, `/firewall`, `/https`, `/certificate`, `/remote-access`, `/ssh`, `/journal`, `/loglevels`), `devices` (`devices/devices.json`: every interface's `listDevices`, devices only, the fields `ADDRESS TYPE FIRMWARE AVAILABLE_FIRMWARE FIRMWARE_UPDATE_STATE INTERFACE RX_MODE ROAMING VERSION FLAGS` and a `CHANNELS` count - an allowlist). Every file is redacted (`internal/supportbundle`, fixtures in its `testdata`): **always** the values of secret names (password, secret, token, `*_key`, PSK, session, sid, ticket, cookie, authorization, … - in JSON by name, in text as `name=value`/`name: value`), Bearer/Basic credentials, a URL's user part, private-key PEM lines, hex runs of 32+ digits and UUIDs (occulited's own commit excepted), long random-looking base64 runs, the bytes of the radio module driver's hex rows in the kernel log (`raw-uart raw-uart1: RX: …`, its traffic dump, and its `DKey`/`HKey`/`SKey`/`PKey` rows; rows that follow one another are one line with their number per device and tag) and any other row of 16 or more byte pairs, the system's own serials (every value under a `serial`/`sgtin`/`machine_id`/`uuid` name in any part, wherever it appears, also written as byte pairs with blanks between them, and in text the value behind `SGTIN=` or `SGTIN:`, in one piece or in pairs, as multimacd writes the radio module's at its start, and a value of 8+ letters and digits named a serial, such as a radio stick's in the kernel's `SerialNumber:` line), radio addresses (`0x…`, `Adapter.N.Address`), the last three bytes of a MAC address, e-mail addresses; **by choice** (both `redact` by default) the paired devices' addresses (BidCos serials, SGTINs, HmIP addresses → `[bidcos-N]`, `[hmip-N]`, the same pseudonym throughout one bundle, a channel suffix kept) and IP addresses plus the system's names - the certificate's names, the network's domain, the host name unless it is a default one such as `openccu` (`[lan-ip-N]` for a private one, `[ip-N]`, `[ip6-N]`, `[host]`; loopback, unspecified, multicast, broadcast and netmasks kept). Built while it is sent, nothing written to a disk; one bundle at a time (`409 busy`); an API answer that failed is named in `PROBLEMS.txt`. `422 invalid` for an unknown part or option. |
+diff --git a/internal/httpapi/filelog_test.go b/internal/httpapi/filelog_test.go
+new file mode 100644
+index 0000000..6ef066a
+--- /dev/null
++++ b/internal/httpapi/filelog_test.go
+@@ -0,0 +1,47 @@
++package httpapi
++
++import (
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/hobbyquaker/occulited/internal/system"
++)
++
++func TestFileLogSource(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "worker.log"), []byte("2026-03-04T20:01:00Z stdout F worker started\n"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	// An explicitly configured source takes precedence even on a journal host.
++	srv := logDownloadServer(t, &SystemAPI{Root: logRoot(t), Log: &system.FileLog{Dir: dir}, Journal: &system.JournalLog{}})
++	for _, path := range []string{"log?unit=worker", "log?kernel=1", "boots"} {
++		st, out, body := do(t, srv, "GET", "/api/system/v1/"+path, "", nil)
++		if st != 200 || out["source"] != "files" || strings.Contains(body, "worker started") != (path == "log?unit=worker") {
++			t.Fatalf("%s: %d %s", path, st, body)
++		}
++	}
++	res, body := fetch(t, srv, "/api/system/v1/log/download?unit=worker", nil)
++	if res.StatusCode != 200 || !strings.Contains(body, "worker started") {
++		t.Fatalf("download: %d %s", res.StatusCode, body)
++	}
++	res, _ = fetch(t, srv, "/api/system/v1/log/stream", nil)
++	if res.StatusCode != 501 {
++		t.Fatalf("stream: %d", res.StatusCode)
++	}
++}
++
++func TestFileLogWithoutJournalSkipsDmesg(t *testing.T) {
++	ring := &recordingLog{}
++	srv := logDownloadServer(t, &SystemAPI{Root: logRoot(t), Log: system.FileLog{Dir: t.TempDir()}, Dmesg: ring})
++	for _, path := range []string{"log?kernel=1", "log/download?kernel=1"} {
++		res, body := fetch(t, srv, "/api/system/v1/"+path, nil)
++		if res.StatusCode != 200 {
++			t.Fatalf("%s: %d %s", path, res.StatusCode, body)
++		}
++	}
++	if got := ring.queries(); len(got) != 0 {
++		t.Fatalf("file source fell back to the kernel ring buffer: %+v", got)
++	}
++}
+diff --git a/internal/httpapi/logdownload.go b/internal/httpapi/logdownload.go
+index 374dc7d..648a820 100644
+--- a/internal/httpapi/logdownload.go
++++ b/internal/httpapi/logdownload.go
+@@ -83,7 +83,7 @@ func (a *SystemAPI) logDownload(w http.ResponseWriter, r *http.Request) {
+ 	}
+ 	h := w.Header()
+ 	h.Set("Content-Type", ctype)
+-	h.Set("Content-Disposition", `attachment; filename="`+logFileName(a.Root.Hostname(), q, source == "journald", time.Now(), ext)+`"`)
++	h.Set("Content-Disposition", `attachment; filename="`+logFileName(a.Root.Hostname(), q, source == "journald" || source == "files", time.Now(), ext)+`"`)
+ 	h.Set("Cache-Control", "no-store")
+ 	h.Set("X-Content-Type-Options", "nosniff")
+ 	h.Set("X-Accel-Buffering", "no")
+@@ -189,7 +189,7 @@ func logFileName(host string, q system.LogQuery, ranged bool, now time.Time, ext
+ }
+ 
+ func logTimeName(expr string, now time.Time) string {
+-	if t, ok := journalTime(expr, now); ok {
++	if t, ok := system.LogTime(expr, now); ok {
+ 		return t.Format(logNameLayout)
+ 	}
+ 	if s := nameSafe(expr); s != "" {
+@@ -209,74 +209,3 @@ func nameSafe(s string) string {
+ 	}
+ 	return s
+ }
+-
+-// journalTime reads the time expressions the Log page sends, and journalctl's other common ones:
+-// "@<epoch seconds>", a relative "-1h" or "-1h30min", "now", "today", "yesterday", "tomorrow", and
+-// a date with or without a time. Only for the file name - journalctl itself reads the filter.
+-func journalTime(expr string, now time.Time) (time.Time, bool) {
+-	s := strings.TrimSpace(expr)
+-	y, m, d := now.Date()
+-	midnight := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+-	switch s {
+-	case "now":
+-		return now, true
+-	case "today":
+-		return midnight, true
+-	case "yesterday":
+-		return midnight.AddDate(0, 0, -1), true
+-	case "tomorrow":
+-		return midnight.AddDate(0, 0, 1), true
+-	}
+-	if rest, ok := strings.CutPrefix(s, "@"); ok {
+-		sec, err := strconv.ParseInt(rest, 10, 64)
+-		return time.Unix(sec, 0).In(now.Location()), err == nil
+-	}
+-	if s != "" && (s[0] == '-' || s[0] == '+') {
+-		span, ok := parseSpan(s[1:])
+-		if !ok {
+-			return time.Time{}, false
+-		}
+-		if s[0] == '-' {
+-			span = -span
+-		}
+-		return now.Add(span), true
+-	}
+-	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02", "2006-01-02T15:04:05", "2006-01-02T15:04", time.RFC3339} {
+-		if t, err := time.ParseInLocation(layout, s, now.Location()); err == nil {
+-			return t, true
+-		}
+-	}
+-	return time.Time{}, false
+-}
+-
+-// spanPart is one number and unit of a systemd time span; the longer spellings come first, so
+-// "min" is not read as "m" followed by "in".
+-var spanPart = regexp.MustCompile(`^\s*(\d+)\s*(usec|us|msec|ms|seconds|second|sec|s|minutes|minute|min|m|hours|hour|hr|h|days|day|d|weeks|week|w)`)
+-
+-var spanUnit = map[string]time.Duration{
+-	"usec": time.Microsecond, "us": time.Microsecond, "msec": time.Millisecond, "ms": time.Millisecond,
+-	"seconds": time.Second, "second": time.Second, "sec": time.Second, "s": time.Second,
+-	"minutes": time.Minute, "minute": time.Minute, "min": time.Minute, "m": time.Minute,
+-	"hours": time.Hour, "hour": time.Hour, "hr": time.Hour, "h": time.Hour,
+-	"days": 24 * time.Hour, "day": 24 * time.Hour, "d": 24 * time.Hour,
+-	"weeks": 7 * 24 * time.Hour, "week": 7 * 24 * time.Hour, "w": 7 * 24 * time.Hour,
+-}
+-
+-func parseSpan(s string) (time.Duration, bool) {
+-	var total time.Duration
+-	parts := 0
+-	for strings.TrimSpace(s) != "" {
+-		m := spanPart.FindStringSubmatch(s)
+-		if m == nil {
+-			return 0, false
+-		}
+-		n, err := strconv.ParseInt(m[1], 10, 64)
+-		if err != nil {
+-			return 0, false
+-		}
+-		total += time.Duration(n) * spanUnit[m[2]]
+-		s = s[len(m[0]):]
+-		parts++
+-	}
+-	return total, parts > 0
+-}
+diff --git a/internal/httpapi/logdownload_test.go b/internal/httpapi/logdownload_test.go
+index 22a1bdd..6179b1a 100644
+--- a/internal/httpapi/logdownload_test.go
++++ b/internal/httpapi/logdownload_test.go
+@@ -259,10 +259,10 @@ func TestLogFileName(t *testing.T) {
+ 			}
+ 		})
+ 	}
+-	if _, ok := parseSpan(""); ok {
++	if _, ok := system.LogTime("-", now); ok {
+ 		t.Error("an empty span")
+ 	}
+-	if _, ok := parseSpan("1h and more"); ok {
++	if _, ok := system.LogTime("-1h and more", now); ok {
+ 		t.Error("a span with trailing words")
+ 	}
+ }
+diff --git a/internal/httpapi/logkernel.go b/internal/httpapi/logkernel.go
+index b6a6dbc..a4fe076 100644
+--- a/internal/httpapi/logkernel.go
++++ b/internal/httpapi/logkernel.go
+@@ -15,13 +15,14 @@ import (
+ 
+ // Task 93: the kernel log beside the journal, and the boots a log query can be narrowed to.
+ 
+-// logReader is the reader of a query and the name of its source: on a systemd box the journal for
+-// the log and the kernel log alike, elsewhere busybox syslog for the log and dmesg for the kernel.
++// logReader selects the source for a query. Only the syslog backend needs a separate
++// reader for kernel messages.
+ func (a *SystemAPI) logReader(q system.LogQuery) (system.LogReader, string) {
+-	if q.Kernel && a.Journal == nil {
++	source := a.logSource()
++	if q.Kernel && source == "syslog" {
+ 		return a.dmesg(), "dmesg"
+ 	}
+-	return a.Log, a.logSource()
++	return a.Log, source
+ }
+ 
+ func (a *SystemAPI) dmesg() system.LogReader {
+@@ -37,7 +38,7 @@ func (a *SystemAPI) dmesg() system.LogReader {
+ // without the filters first; and where dmesg is not allowed either, the journal's empty answer
+ // stands.
+ func (a *SystemAPI) kernelFallback(q system.LogQuery, lines []system.LogLine) ([]system.LogLine, string, bool) {
+-	if !q.Kernel || a.Journal == nil || len(lines) > 0 || !a.Root.IsThisBoot(q.Boot) {
++	if !q.Kernel || a.logSource() != "journald" || len(lines) > 0 || !a.Root.IsThisBoot(q.Boot) {
+ 		return nil, "", false
+ 	}
+ 	if probe, err := a.Log.Read(system.LogQuery{Kernel: true, Limit: 1}); err != nil || len(probe) > 0 {
+@@ -130,7 +131,7 @@ func runningUntilNow(boots []system.Boot, current string) []system.Boot {
+ // GET /boots keeps is the one the Log page's menu shows, so an offset means the boot listed at it.
+ // An offset the list does not hold, or a list that cannot be read, stays as it came.
+ func (a *SystemAPI) resolveBoot(ctx context.Context, q *system.LogQuery) {
+-	if a.Journal == nil || !strings.HasPrefix(q.Boot, "-") {
++	if a.logSource() != "journald" || !strings.HasPrefix(q.Boot, "-") {
+ 		return
+ 	}
+ 	offset, err := strconv.Atoi(q.Boot)
+@@ -234,7 +235,7 @@ func (a *SystemAPI) listBoots(w http.ResponseWriter, r *http.Request) {
+ 		this.First = time.Now().Add(-up).Format(time.RFC3339)
+ 	}
+ 	out := map[string]any{"current": current, "source": a.logSource(), "persistent": false}
+-	if a.Journal == nil {
++	if a.logSource() != "journald" {
+ 		out["boots"] = a.withKept([]bootEntry{this})
+ 		writeJSON(w, 200, out)
+ 		return
+diff --git a/internal/httpapi/system.go b/internal/httpapi/system.go
+index 3417fec..b96521a 100644
+--- a/internal/httpapi/system.go
++++ b/internal/httpapi/system.go
+@@ -3130,6 +3130,10 @@ func (a *SystemAPI) backupScheduleRun(w http.ResponseWriter, r *http.Request) {
+ }
+ 
+ func (a *SystemAPI) logSource() string {
++	switch a.Log.(type) {
++	case system.FileLog, *system.FileLog:
++		return "files"
++	}
+ 	if a.Journal != nil {
+ 		return "journald"
+ 	}
+@@ -3139,7 +3143,7 @@ func (a *SystemAPI) logSource() string {
+ // logStream follows the journal as Server-Sent Events (journald only): one event per entry,
+ // the same JSON as /log's lines. Without systemd the answer is 501; the page polls instead.
+ func (a *SystemAPI) logStream(w http.ResponseWriter, r *http.Request) {
+-	if a.Journal == nil {
++	if a.logSource() != "journald" {
+ 		writeJSON(w, http.StatusNotImplemented, apiError{Error: "unsupported", Message: "the live log needs journald"})
+ 		return
+ 	}
+diff --git a/internal/system/filelog.go b/internal/system/filelog.go
+new file mode 100644
+index 0000000..44f1559
+--- /dev/null
++++ b/internal/system/filelog.go
+@@ -0,0 +1,207 @@
++package system
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"fmt"
++	"io"
++	"io/fs"
++	"os"
++	"slices"
++	"strings"
++	"time"
++)
++
++// FileLog reads CRI records from a dedicated directory of service.log files.
++type FileLog struct {
++	Dir string
++}
++
++const fileLogBytes = 256 << 10
++
++func (c FileLog) Read(q LogQuery) ([]LogLine, error) {
++	return c.ReadContext(context.Background(), q)
++}
++
++func (c FileLog) ReadContext(ctx context.Context, q LogQuery) ([]LogLine, error) {
++	lines := []LogLine{}
++	if q.Kernel || (q.Boot != "" && q.Boot != "0") {
++		return lines, nil
++	}
++	now := time.Now()
++	since, err := fileLogTime(q.Since, now)
++	if err != nil {
++		return nil, err
++	}
++	until, err := fileLogTime(q.Until, now)
++	if err != nil {
++		return nil, err
++	}
++	root, err := os.OpenRoot(c.Dir)
++	if os.IsNotExist(err) {
++		return lines, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	defer root.Close()
++	entries, err := fs.ReadDir(root.FS(), ".")
++	if err != nil {
++		return nil, err
++	}
++	matches := lineMatcher(q)
++	for _, entry := range entries {
++		if err := ctx.Err(); err != nil {
++			return nil, err
++		}
++		name := entry.Name()
++		if !entry.Type().IsRegular() || len(name) <= 4 || len(name) > 100 || !strings.HasSuffix(name, ".log") {
++			continue
++		}
++		unit := strings.TrimSuffix(name, ".log")
++		if q.Unit != "" && strings.TrimSuffix(q.Unit, ".service") != unit {
++			continue
++		}
++		contents, offset, err := readFileLog(root, name)
++		if os.IsNotExist(err) {
++			continue // The writer may rotate the file during enumeration.
++		}
++		if err != nil {
++			return nil, err
++		}
++		fragments := map[string][]byte{}
++		for len(contents) > 0 {
++			if err := ctx.Err(); err != nil {
++				return nil, err
++			}
++			raw, remaining, complete := bytes.Cut(contents, []byte("\n"))
++			if !complete {
++				break // A writer may still be appending the last record.
++			}
++			cursorOffset := offset
++			offset += int64(len(raw) + 1)
++			contents = remaining
++			fields := strings.SplitN(string(raw), " ", 4)
++			if len(fields) != 4 || (fields[1] != "stdout" && fields[1] != "stderr") {
++				continue
++			}
++			stamp, err := time.Parse(time.RFC3339Nano, fields[0])
++			if err != nil {
++				continue
++			}
++			stream, message := fields[1], fields[3]
++			if fields[2] == "P" {
++				fragments[stream] = append(fragments[stream], message...)
++				continue
++			}
++			if fields[2] != "F" {
++				continue
++			}
++			if prefix := fragments[stream]; len(prefix) > 0 {
++				message = string(prefix) + message
++			}
++			delete(fragments, stream)
++			if (!since.IsZero() && stamp.Before(since)) || (!until.IsZero() && stamp.After(until)) {
++				continue
++			}
++			cursor := fmt.Sprintf("%020d/%x/%09d", stamp.UnixNano(), unit, cursorOffset)
++			if (q.Before != "" && cursor >= q.Before) || (q.After != "" && cursor <= q.After) {
++				continue
++			}
++			line := LogLine{
++				Time: stamp.Format(time.Stamp), Timestamp: stamp.Format(time.RFC3339Nano),
++				Tag: unit, Unit: unit, Facility: stream, Severity: fileSeverity(message), Message: message, Cursor: cursor,
++			}
++			if matches(line) {
++				lines = append(lines, line)
++			}
++		}
++	}
++	slices.SortFunc(lines, func(a, b LogLine) int { return strings.Compare(a.Cursor, b.Cursor) })
++	if q.Limit > 0 && len(lines) > q.Limit {
++		if q.Head || q.After != "" {
++			return lines[:q.Limit], nil
++		}
++		return lines[len(lines)-q.Limit:], nil
++	}
++	return lines, nil
++}
++
++func (c FileLog) Export(ctx context.Context, q LogQuery, emit func(LogLine) error) error {
++	q.Limit = 0
++	lines, err := c.ReadContext(ctx, q)
++	if err != nil {
++		return err
++	}
++	for _, line := range lines {
++		if err := ctx.Err(); err != nil {
++			return err
++		}
++		if err := emit(line); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++func readFileLog(root *os.Root, name string) ([]byte, int64, error) {
++	file, err := root.Open(name)
++	if err != nil {
++		return nil, 0, err
++	}
++	defer file.Close()
++	info, err := file.Stat()
++	if err != nil {
++		return nil, 0, err
++	}
++	if !info.Mode().IsRegular() {
++		return nil, 0, nil
++	}
++	// Include one extra byte so a record exactly at the boundary survives.
++	start := max(info.Size()-fileLogBytes-1, 0)
++	data, err := io.ReadAll(io.NewSectionReader(file, start, info.Size()-start))
++	if start > 0 {
++		// The byte window can start in a record. Resume at the next newline.
++		if end := bytes.IndexByte(data, '\n'); end >= 0 {
++			return data[end+1:], start + int64(end+1), err
++		}
++		return nil, 0, err
++	}
++	return data, 0, err
++}
++
++func fileLogTime(value string, now time.Time) (time.Time, error) {
++	if value == "" {
++		return time.Time{}, nil
++	}
++	if stamp, ok := LogTime(value, now); ok {
++		return stamp, nil
++	}
++	return time.Time{}, fmt.Errorf("invalid log time %q", value)
++}
++
++// Both streams can contain informational messages. Recognize slog text and JSON levels.
++func fileSeverity(message string) string {
++	var record struct{ Level string }
++	if strings.HasPrefix(message, "{") {
++		_ = json.Unmarshal([]byte(message), &record)
++	} else {
++		if strings.HasPrefix(message, "time=") {
++			_, message, _ = strings.Cut(message, " ")
++		}
++		field, _, _ := strings.Cut(message, " ")
++		record.Level, _ = strings.CutPrefix(field, "level=")
++	}
++	level := strings.ToLower(record.Level)
++	switch level {
++	case "warn":
++		return "warning"
++	case "error":
++		return "err"
++	}
++	if _, ok := severityRank[level]; ok {
++		return level
++	}
++	return "info"
++}
+diff --git a/internal/system/filelog_test.go b/internal/system/filelog_test.go
+new file mode 100644
+index 0000000..2f202da
+--- /dev/null
++++ b/internal/system/filelog_test.go
+@@ -0,0 +1,93 @@
++package system
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++)
++
++func TestFileLog(t *testing.T) {
++	dir := t.TempDir()
++	write := func(name, contents string) {
++		t.Helper()
++		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	write("rfd.log", "2026-03-04T20:01:00Z stderr F ready\n2026-03-04T20:03:00Z stderr F level=ERROR lost connection\n")
++	write("logic.log", "2026-03-04T20:02:00Z stdout P flow \n2026-03-04T20:02:00Z stdout F started\nmalformed\n2026-03-04T20:04:00Z stdout F in progress")
++	write("host.txt", "2026-03-04T20:02:00Z stdout F host secret\n")
++	if err := os.Symlink("host.txt", filepath.Join(dir, "link.log")); err != nil {
++		t.Fatal(err)
++	}
++	reader := FileLog{Dir: dir}
++	read := func(q LogQuery, want ...string) []LogLine {
++		t.Helper()
++		lines, err := reader.Read(q)
++		if err != nil {
++			t.Fatal(err)
++		}
++		var messages []string
++		for _, line := range lines {
++			messages = append(messages, line.Message)
++		}
++		if !reflect.DeepEqual(messages, want) {
++			t.Fatalf("read %+v = %q, want %q", q, messages, want)
++		}
++		return lines
++	}
++	all := read(LogQuery{}, "ready", "flow started", "level=ERROR lost connection")
++	read(LogQuery{Limit: 1}, "level=ERROR lost connection")
++	read(LogQuery{Before: all[2].Cursor, Limit: 1}, "flow started")
++	read(LogQuery{After: all[0].Cursor, Limit: 1}, "flow started")
++	read(LogQuery{Head: true, Limit: 1}, "ready")
++	read(LogQuery{Unit: "rfd.service", Severity: "err", Contains: "CONNECTION"}, "level=ERROR lost connection")
++	read(LogQuery{Since: "@1772654461", Until: "2026-03-04T20:02:00Z"}, "flow started")
++	read(LogQuery{Kernel: true})
++
++	var export []LogLine
++	if err := reader.Export(context.Background(), LogQuery{Unit: "logic"}, func(line LogLine) error {
++		export = append(export, line)
++		return nil
++	}); err != nil || !reflect.DeepEqual(export, all[1:2]) {
++		t.Fatalf("export = %+v, %v", export, err)
++	}
++
++	write("large.log", strings.Repeat("x", fileLogBytes)+"\n2026-03-04T20:05:00Z stdout F retained\n")
++	read(LogQuery{Unit: "large"}, "retained")
++	if fileSeverity(`{"level":"warn"}`) != "warning" || all[0].Severity != "info" || all[0].Facility != "stderr" {
++		t.Fatal("severity must be independent of stream")
++	}
++	write("rfd.log", "2026-03-04T20:06:00Z stdout F replaced\n")
++	read(LogQuery{After: all[2].Cursor, Unit: "rfd"}, "replaced")
++	reader.Dir = filepath.Join(dir, "unmounted")
++	read(LogQuery{})
++}
++
++func TestFileLogCursorAndCancellation(t *testing.T) {
++	r := FileLog{Dir: t.TempDir()}
++	for _, name := range []string{"a.log", "b.log"} {
++		if err := os.WriteFile(filepath.Join(r.Dir, name), []byte("bad stdout P ignore\n2026-01-01T00:00:00Z stdout F one\n2026-01-01T00:00:00Z stdout F two\n"), 0o600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	q := LogQuery{Head: true, Limit: 1}
++	for _, want := range []string{"aone", "atwo", "bone", "btwo"} {
++		got, err := r.Read(q)
++		if err != nil || len(got) != 1 || got[0].Unit+got[0].Message != want {
++			t.Fatalf("want %s, got %+v, %v", want, got, err)
++		}
++		q.After = got[0].Cursor
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	if _, err := r.ReadContext(ctx, LogQuery{}); err != context.Canceled {
++		t.Fatalf("cancel: %v", err)
++	}
++	if _, err := r.Read(LogQuery{Since: "nonsense"}); err == nil {
++		t.Fatal("accepted invalid time")
++	}
++}
+diff --git a/internal/system/logtime.go b/internal/system/logtime.go
+new file mode 100644
+index 0000000..80fff1f
+--- /dev/null
++++ b/internal/system/logtime.go
+@@ -0,0 +1,79 @@
++package system
++
++import (
++	"regexp"
++	"strconv"
++	"strings"
++	"time"
++)
++
++// LogTime reads the time expressions the Log page sends, and journalctl's other common ones:
++// "@<epoch seconds>", a relative "-1h" or "-1h30min", "now", "today", "yesterday", "tomorrow", and
++// a date with or without a time. Used by file logs and download names. The journal parses its own filters.
++func LogTime(expr string, now time.Time) (time.Time, bool) {
++	s := strings.TrimSpace(expr)
++	y, m, d := now.Date()
++	midnight := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
++	switch s {
++	case "now":
++		return now, true
++	case "today":
++		return midnight, true
++	case "yesterday":
++		return midnight.AddDate(0, 0, -1), true
++	case "tomorrow":
++		return midnight.AddDate(0, 0, 1), true
++	}
++	if rest, ok := strings.CutPrefix(s, "@"); ok {
++		sec, err := strconv.ParseInt(rest, 10, 64)
++		return time.Unix(sec, 0).In(now.Location()), err == nil
++	}
++	if s != "" && (s[0] == '-' || s[0] == '+') {
++		span, ok := parseSpan(s[1:])
++		if !ok {
++			return time.Time{}, false
++		}
++		if s[0] == '-' {
++			span = -span
++		}
++		return now.Add(span), true
++	}
++	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02", "2006-01-02T15:04:05", "2006-01-02T15:04", time.RFC3339} {
++		if t, err := time.ParseInLocation(layout, s, now.Location()); err == nil {
++			return t, true
++		}
++	}
++	return time.Time{}, false
++}
++
++// spanPart is one number and unit of a systemd time span; the longer spellings come first, so
++// "min" is not read as "m" followed by "in".
++var spanPart = regexp.MustCompile(`^\s*(\d+)\s*(usec|us|msec|ms|seconds|second|sec|s|minutes|minute|min|m|hours|hour|hr|h|days|day|d|weeks|week|w)`)
++
++var spanUnit = map[string]time.Duration{
++	"usec": time.Microsecond, "us": time.Microsecond, "msec": time.Millisecond, "ms": time.Millisecond,
++	"seconds": time.Second, "second": time.Second, "sec": time.Second, "s": time.Second,
++	"minutes": time.Minute, "minute": time.Minute, "min": time.Minute, "m": time.Minute,
++	"hours": time.Hour, "hour": time.Hour, "hr": time.Hour, "h": time.Hour,
++	"days": 24 * time.Hour, "day": 24 * time.Hour, "d": 24 * time.Hour,
++	"weeks": 7 * 24 * time.Hour, "week": 7 * 24 * time.Hour, "w": 7 * 24 * time.Hour,
++}
++
++func parseSpan(s string) (time.Duration, bool) {
++	var total time.Duration
++	parts := 0
++	for strings.TrimSpace(s) != "" {
++		m := spanPart.FindStringSubmatch(s)
++		if m == nil {
++			return 0, false
++		}
++		n, err := strconv.ParseInt(m[1], 10, 64)
++		if err != nil {
++			return 0, false
++		}
++		total += time.Duration(n) * spanUnit[m[2]]
++		s = s[len(m[0]):]
++		parts++
++	}
++	return total, parts > 0
++}
+diff --git a/ui/src/lib/i18n.svelte.ts b/ui/src/lib/i18n.svelte.ts
+index 475561a..bbd7bae 100644
+--- a/ui/src/lib/i18n.svelte.ts
++++ b/ui/src/lib/i18n.svelte.ts
+@@ -2126,6 +2126,7 @@ const CATALOGUE: Record<string, {de: string; en?: string}> = {
+     Unit: {de: 'Unit'},
+     Since: {de: 'Seit'},
+     Follow: {de: 'Live'},
++    'Log files': {de: 'Protokolldateien'},
+     'syslog (busybox)': {de: 'Syslog (Busybox)'},
+     '15 min': {de: '15 min'},
+     '1 h': {de: '1 h'},
+diff --git a/ui/src/lib/logpage.ts b/ui/src/lib/logpage.ts
+index e529fd5..97f5c93 100644
+--- a/ui/src/lib/logpage.ts
++++ b/ui/src/lib/logpage.ts
+@@ -109,7 +109,7 @@ export interface BootInfo {
+ 
+ export interface BootList {
+     current: string;
+-    source: 'journald' | 'syslog';
++    source: 'journald' | 'syslog' | 'files';
+     persistent: boolean;
+     boots: BootInfo[];
+     error?: string;
+diff --git a/ui/src/pages/LogPage.svelte b/ui/src/pages/LogPage.svelte
+index edeafd3..dcc2058 100644
+--- a/ui/src/pages/LogPage.svelte
++++ b/ui/src/pages/LogPage.svelte
+@@ -159,7 +159,9 @@
+     let error = $state('');
+     // B-223: the journal's copies on a share the system cannot read - the lines are RAM's alone
+     let copiesUnreadable = $state<{path: string; error: string} | null>(null);
+-    let source = $state<'syslog' | 'journald' | 'dmesg'>('syslog');
++    let source = $state<'syslog' | 'journald' | 'dmesg' | 'files'>('syslog');
++    const supportsUnits = $derived(source === 'journald' || source === 'files');
++    const supportsTimeRange = $derived(source === 'journald' || source === 'files');
+     // task 79: the tag and the severity may come with the link (the RPC trace's link, Remote access since task 224,
+     // opens /system/log?tag=rpc-trace&severity=debug)
+     let tag = $state(new URLSearchParams(router.search).get('tag') ?? '');
+@@ -277,7 +279,7 @@
+         p.set('limit', String(LOG_PAGE));
+         return p;
+     }
+-    type LogAnswer = {lines: LogLine[]; source: 'syslog' | 'journald' | 'dmesg'; error?: string; error_code?: string; copies_unreadable?: {path: string; error: string}; older?: boolean; newer?: boolean};
++    type LogAnswer = {lines: LogLine[]; source: 'syslog' | 'journald' | 'dmesg' | 'files'; error?: string; error_code?: string; copies_unreadable?: {path: string; error: string}; older?: boolean; newer?: boolean};
+     // B-226: a read that ran into its time limit (20 s) is said in the page's words, not journalctl's
+     function answerError(r: LogAnswer): string {
+         if (r.error_code === 'timeout') return t('Reading the log took longer than {s} seconds - the system may be busy. Try again, or choose one boot.', {s: 20});
+@@ -940,7 +942,7 @@
+     // the unit filter offers the services the box knows plus whatever appeared in the lines
+     let known = $state<string[]>([]);
+     // the unit named by the route belongs in the list even before /services has answered
+-    const units = $derived(Array.from(new Set([unit, ...known, ...unitList].filter(Boolean))).sort());
++    const units = $derived(Array.from(new Set([unit, ...(source === 'files' ? [] : known), ...unitList].filter(Boolean))).sort());
+     // task 40: the two lists as the Select's options; the value is the label
+     const unitOptions = $derived(units.map((u) => ({value: u, label: u})));
+     // the box's own identifiers by name; the value stays the identifier, which the filter finds
+@@ -1054,16 +1056,18 @@
+ {/if}
+ {#if wide || filtersOpen}
+ <div class="ol-toolbar lg-filters" id="lg-filters" in:reveal out:reveal={{duration: CLOSE_MS}}>
+-    <!-- task 93: what the lines are - every message, the system's, or the kernel's -->
+-    <select class="hmm-select" value={routeSource} onchange={(e) => chooseSource(e.currentTarget.value)} aria-label={t('Source')}>
+-        <option value="all">{t('Source')}: {t('all')}</option>
+-        <option value="system">{t('Source')}: {t('system')}</option>
+-        <option value="kernel">{t('Source')}: {t('kernel')}</option>
+-    </select>
++    {#if source !== 'files'}
++        <!-- task 93: what the lines are - every message, the system's, or the kernel's -->
++        <select class="hmm-select" value={routeSource} onchange={(e) => chooseSource(e.currentTarget.value)} aria-label={t('Source')}>
++            <option value="all">{t('Source')}: {t('all')}</option>
++            <option value="system">{t('Source')}: {t('system')}</option>
++            <option value="kernel">{t('Source')}: {t('kernel')}</option>
++        </select>
++    {/if}
+     <!-- task 40: the shell's own filterable select; the option lists stay the snapshots B-59
+          made them, and the choice still only moves the route (unit) or reloads (tag). The
+          kernel's lines have neither. -->
+-    {#if !kernel && source === 'journald'}
++    {#if !kernel && supportsUnits}
+         <Select value={unit} options={unitOptions} label={t('Unit')} onchange={chooseUnit} />
+     {/if}
+     {#if !kernel}
+@@ -1087,7 +1091,7 @@
+     {#if kernel}
+         <button type="button" class="hmm-button lg-chip" aria-pressed={severity === 'warning'} onclick={toggleWarnings}>{t('Warnings and errors only')}</button>
+     {/if}
+-    {#if source === 'journald'}
++    {#if supportsTimeRange}
+         <TimeRange bind:since bind:until onchange={reload} />
+     {/if}
+     <select class="hmm-select" value={newestFirst ? 'newest' : 'oldest'} onchange={(e) => setOrder(e.currentTarget.value)} aria-label={t('Order')}>
+@@ -1113,7 +1117,7 @@
+          invisible (and out of the tab order), so the row does not grow and the log does not move when
+          it comes -->
+     <button type="button" class="hmm-button lg-newest" class:lg-newest-on={newer} data-jump="newest" onclick={jumpToNewest}>{t('Newest')}</button>
+-    <span class="ol-muted">{source === 'journald' ? 'journald' : source === 'dmesg' ? 'dmesg' : t('syslog (busybox)')}</span>
++    <span class="ol-muted">{source === 'journald' ? 'journald' : source === 'dmesg' ? 'dmesg' : source === 'files' ? t('Log files') : t('syslog (busybox)')}</span>
+     {#if lines && lines.length > 0}
+         <!-- task 178: how many are in the page, and that the rest loads while scrolling - the page never
+              cuts the log silently -->
+diff --git a/ui/test/e2e/log-files.spec.ts b/ui/test/e2e/log-files.spec.ts
+new file mode 100644
+index 0000000..ebe2d23
+--- /dev/null
++++ b/ui/test/e2e/log-files.spec.ts
+@@ -0,0 +1,14 @@
++import {test, expect} from '@playwright/test';
++
++test('file logs offer service filters without a kernel or journal stream', async ({page}) => {
++    await page.addInitScript(() => localStorage.setItem('ol.log.filters', 'open'));
++    await page.route('**/api/system/v1/boots', (route) => route.fulfill({json: {source: 'files', boots: []}}));
++    await page.route('**/api/system/v1/log?*', (route) => route.fulfill({json: {
++        source: 'files', lines: [{unit: 'worker', tag: 'worker', message: 'worker started', severity: 'info', cursor: '1'}],
++    }}));
++    await page.goto('/system/log');
++    await expect(page.getByText('worker started')).toBeVisible();
++    await expect(page.getByText('Log files', {exact: true})).toBeVisible();
++    await expect(page.getByRole('combobox', {name: 'Unit'})).toBeVisible();
++    await expect(page.getByRole('combobox', {name: 'Source'})).toHaveCount(0);
++});

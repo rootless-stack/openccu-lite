@@ -47,13 +47,17 @@ docker run -d --name "$logic" --network "container:$core" --read-only \
     -system "$url" -web "$url" -token-file /run/occulite/logic-credentials/logic.api >/dev/null
 request -f -c /tmp/logic-cookie -H 'Content-Type: application/json' \
     -d '{"username":"testadmin","password":"Integration-Test-Only-42!"}' "$url/api/auth/v1/setup" >/dev/null
+request -fb /tmp/logic-cookie "$url/api/auth/v1/state" |
+    jq -e '.disabled_features | contains(["power", "addon-management"]) and (index("lan-discovery") == null)' >/dev/null
+request -fb /tmp/logic-cookie "$url/api/system/v1/log" | jq -e '.source == "files"' >/dev/null
 api="$url/addons/logic/api/v1"
 for _ in $(seq 1 20); do
     if request -fb /tmp/logic-cookie "$api/health" >/dev/null 2>&1; then break; fi
     sleep 1
 done
 request -fb /tmp/logic-cookie "$api/health" | grep -q '"ok":true' || { docker logs "$core"; docker logs "$logic"; exit 1; }
-request -fb /tmp/logic-cookie "$url/api/system/v1/addons" | grep -q '"id":"logic"'
+request -fb /tmp/logic-cookie "$url/api/system/v1/addons" |
+    jq -e 'any(.addons[]; .id == "logic" and .enabled and .running)' >/dev/null
 request -fb /tmp/logic-cookie "$url/api/system/v1/nav" | grep -q '/addons/logic/'
 request -fb /tmp/logic-cookie -H 'X-Occulite-Request: 1' "$url/api/rpc/v1/interfaces" | grep -q '"name":"Logic"'
 request -fb /tmp/logic-cookie "$url/addons/logic/" | grep -iq '<html'
