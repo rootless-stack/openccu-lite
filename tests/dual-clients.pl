@@ -190,10 +190,26 @@ for my $service (qw(rfd hmipserver hmipserver)) {
     sleep 6 if $service eq "hmipserver" && $restart++;
     my $port = listener($path);
     system("./radio-health.sh", "bmcond") == 0 or die "$name listener not ready";
-    die "$service did not open $name" unless IO::Select->new($port)->can_read(40);
-    my $client = $port->accept or die "accept: $!";
-    die "$service missing local PTY" unless -c "/tmp/radio/$name";
     my $marker = "/tmp/radio/$name.connected";
+    my $client;
+    my $deadline = time() + 40;
+    while (time() < $deadline) {
+        my $left = $deadline - time();
+        last if $left <= 0 || !IO::Select->new($port)->can_read($left);
+        my $conn = $port->accept or die "accept: $!";
+        die "$service missing local PTY" unless -c "/tmp/radio/$name";
+        $left = $deadline - time();
+        if ($left > 0 && IO::Select->new($conn)->can_read($left)) {
+            my $n = sysread($conn, my $buf, 1);
+            if (defined $n && $n > 0) {
+                $client = $conn;
+                last;
+            }
+        }
+        # Ignore a transient open/close probe (e.g. RXTX serial port scan).
+        close $conn;
+    }
+    die "$service did not open $name" unless $client;
     for (1..100) {
         last if -s $marker;
         select undef, undef, undef, 0.01;
