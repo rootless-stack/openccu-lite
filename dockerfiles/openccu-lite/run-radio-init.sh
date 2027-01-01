@@ -65,10 +65,12 @@ fi
 # overwrite the saved module pin, or let a client claim the probe sockets.
 export RADIO_BACKEND=external
 identity=$RADIO_RUN_DIR/identity.json
+identity_tmp=$RADIO_RUN_DIR/identity.json.tmp
+rm -f "$identity" "$identity_tmp"
 unset RADIO_EXTERNAL_PROBE_PATH RADIO_EXTERNAL_IDENTITY_FILE
 last=""
 while :; do
-  if /usr/bin/bmcond-probe >"$identity"; then
+  if /usr/bin/bmcond-probe >"$identity_tmp" && mv -f "$identity_tmp" "$identity"; then
     RADIO_EXTERNAL_LABEL="${RADIO_EXTERNAL_LABEL:-bmcond}" \
       RADIO_EXTERNAL_IDENTITY_FILE="$identity" /usr/bin/occulited radio run
     touch "$radio/bmcond.enabled"
@@ -76,6 +78,7 @@ while :; do
     break
   else
     status=$?
+    rm -f "$identity_tmp"
   fi
   case "$status" in
     2) reason="Radio replacement awaiting confirmation" ;;
