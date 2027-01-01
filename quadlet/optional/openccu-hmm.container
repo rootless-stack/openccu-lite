@@ -19,7 +19,7 @@ SeccompProfile=/etc/containers/seccomp/rootless-stack.json
 Volume=%h/data/hmm:/data:z
 Volume=%t/openccu-lite/run/addon-tokens:/run/occulite/addon-tokens:ro,z
 Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
-HealthCmd=["/opt/hmm/bin/node", "/opt/hmm/healthcheck.mjs"]
+HealthCmd=["/bin/sh", "/opt/hmm/run.sh", "--healthcheck"]
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3

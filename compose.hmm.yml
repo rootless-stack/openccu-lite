@@ -30,7 +30,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m
     healthcheck:
-      test: ["CMD", "/opt/hmm/bin/node", "/opt/hmm/healthcheck.mjs"]
+      test: ["CMD", "/bin/sh", "/opt/hmm/run.sh", "--healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
