@@ -1,0 +1,18 @@
+# Configuration file for `prek`, a git hook framework written in Rust.
+# See https://prek.j178.dev for more information.
+# Run manually: prek run --all-files
+# Install hooks: prek install
+#:schema https://www.schemastore.org/prek.json
+
+[[repos]]
+repo = "local"
+hooks = [
+    {
+        id = "check-pins",
+        name = "Verify Dockerfile pins, submodule tags and documented versions",
+        entry = "tests/check-pins.sh",
+        language = "system",
+        pass_filenames = false,
+        always_run = true,
+    },
+]
