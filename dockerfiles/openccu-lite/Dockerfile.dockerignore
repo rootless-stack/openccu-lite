@@ -3,6 +3,11 @@
 # vendor/openccu-loom.
 *
 !dockerfiles/openccu-lite/**
+!src/bmcond-probe/*.go
+!src/bmcond-probe/go.mod
+!src/uds-pty-bridge/*.go
+!src/uds-pty-bridge/go.mod
+!src/uds-pty-bridge/go.sum
 !src/log-collector/**
 !vendor/occulited/**
 !vendor/openccu-lite/**

@@ -8,7 +8,7 @@
 # at build time so eQ-3 HMSL 2.0 binaries stay out of the repository.
 # Version ARG pins and submodule commits are verified by tests/check-pins.sh.
 
-ARG OCCULITED_VERSION=dabed7c19f974e782ccd3ceeb2732d5f0d426117
+ARG OCCULITED_VERSION=b5b22a2ea9e8c765421f301b76d6e86f6ffe2930
 ARG OPENCCU_BASE_VERSION=v3.0.3
 ARG LITE_VERSION=3.0.3
 ARG BASE_VERSION=3.89.16
@@ -20,6 +20,22 @@ RUN addgroup -g 1001 build && \
     adduser -u 1001 -G build -H -D -s /sbin/nologin build && \
     apk add --no-cache ca-certificates && \
     install -d -o build -g build /src /out /out/tclrega /out/catalog
+
+FROM go-builder AS bridge-builder
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+COPY --chown=build:build src/uds-pty-bridge/go.mod src/uds-pty-bridge/go.sum ./
+RUN go mod download
+COPY --chown=build:build src/uds-pty-bridge/ ./
+RUN go build -mod=readonly -trimpath -ldflags "-s -w" -o /tmp/uds-pty-bridge-test . && \
+    BRIDGE_BIN=/tmp/uds-pty-bridge-test go test -mod=readonly -count=1 ./... && \
+    rm -f /tmp/uds-pty-bridge-test
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+      go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/uds-pty-bridge .
 
 FROM go-builder AS log-builder
 USER build
@@ -34,6 +50,18 @@ ARG TARGETARCH
 ARG TARGETVARIANT
 RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
       go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/log-collector .
+
+FROM go-builder AS probe-builder
+USER build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOCACHE=/tmp/go-build GOPATH=/tmp/go
+COPY --chown=build:build src/bmcond-probe/ ./
+RUN go test -mod=readonly ./...
+ARG TARGETOS
+ARG TARGETARCH
+ARG TARGETVARIANT
+RUN GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+      go build -mod=readonly -trimpath -ldflags "-s -w" -o /out/bmcond-probe .
 
 FROM --platform=$BUILDPLATFORM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS occulited-ui
 # hadolint ignore=DL3018
@@ -65,7 +93,8 @@ COPY --from=occulited-ui --chown=build:build /src/internal/system/ ./internal/sy
 COPY --from=occulited-ui --chown=build:build /src/internal/httpapi/ ./internal/httpapi/
 RUN rm -rf internal/ui/dist
 COPY --from=occulited-ui --chown=build:build /src/internal/ui/dist/ ./internal/ui/dist/
-RUN cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
+RUN go test -run '^TestExternal' ./internal/radio && \
+    cp deploy/tclrega/tclrega.c deploy/tclrega/sha256.h /out/tclrega/ && \
     cp catalog/catalog.json /out/catalog/catalog.json
 ARG OCCULITED_VERSION
 ARG TARGETOS
@@ -310,6 +339,8 @@ COPY --from=native-builder /out/lib/tclrega.so /usr/lib/openccu-lite/tclrega.so
 COPY --from=native-builder /out/bin/detect_radio_module /bin/detect_radio_module
 COPY --from=native-builder /out/bin/flash-hmcfgusb /usr/bin/flash-hmcfgusb
 COPY --from=native-builder /out/bin/busmatic-concentrator /usr/bin/busmatic-concentrator
+COPY --from=probe-builder /out/bmcond-probe /usr/bin/bmcond-probe
+COPY --from=bridge-builder /out/uds-pty-bridge /usr/bin/uds-pty-bridge
 COPY --from=openccu-base-builder /out/bin/hmlangw /bin/hmlangw
 
 # OpenCCU-Base binaries, shared libraries, Tcl homematic package, JARs, firmware, and lite /www
@@ -332,7 +363,8 @@ COPY --from=openccu-base-builder /out/overlay/bin/ /bin/
 
 COPY dockerfiles/openccu-lite/HMServer.conf /etc/HMServer.conf
 COPY dockerfiles/openccu-lite/reboot-shim.sh /sbin/reboot
-COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh /usr/libexec/openccu-lite/
+COPY --chmod=0755 dockerfiles/openccu-lite/compose-start.sh dockerfiles/openccu-lite/run-bmcond.sh /usr/libexec/openccu-lite/
+COPY --chmod=0755 dockerfiles/openccu-lite/radio-*.sh /usr/libexec/openccu-lite/
 COPY dockerfiles/openccu-lite/run-radio-init.sh /usr/libexec/openccu-lite/run-radio-init.sh
 COPY dockerfiles/openccu-lite/run-multimacd.sh /usr/libexec/openccu-lite/run-multimacd.sh
 COPY dockerfiles/openccu-lite/run-rfd.sh /usr/libexec/openccu-lite/run-rfd.sh
@@ -348,7 +380,7 @@ RUN rm -f /etc/config_templates/hmip_networkkey.conf && \
     ln -snf /usr/lib/openccu-lite/tclrpc.so /lib/tclrpc.so && \
     ln -snf /usr/lib/openccu-lite/tclrega.so /lib/tclrega.so && \
     ldconfig && \
-    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /sbin/reboot \
+    chmod 0755 /usr/bin/occulited /usr/bin/flash-hmcfgusb /usr/bin/busmatic-concentrator /usr/bin/uds-pty-bridge /sbin/reboot \
       /bin/detect_radio_module /bin/hmlangw \
       /bin/multimacd /bin/rfd /bin/hs485d /bin/hs485dLoader \
       /bin/eq3configcmd /bin/crypttool /bin/SetInterfaceClock \

@@ -5,10 +5,13 @@ on:
     branches: [main]
     paths:
       - dockerfiles/**
+      - src/uds-pty-bridge/**
+      - src/bmcond-probe/**
       - src/log-collector/**
       - vendor/**
       - .gitmodules
       - tests/validate.sh
+      - tests/dual-clients.pl
       - tests/*-smoke.sh
       - tests/container-browser.mjs
       - tests/test_candidate_images.py
@@ -22,10 +25,13 @@ on:
   pull_request:
     paths:
       - dockerfiles/**
+      - src/uds-pty-bridge/**
+      - src/bmcond-probe/**
       - src/log-collector/**
       - vendor/**
       - .gitmodules
       - tests/validate.sh
+      - tests/dual-clients.pl
       - tests/*-smoke.sh
       - tests/container-browser.mjs
       - tests/test_candidate_images.py
@@ -134,7 +140,7 @@ jobs:
                     lite=true; loom=true; logic=true; hmm=true ;;
                   tests/*-smoke.sh|tests/container-browser.mjs|tests/test_candidate_images.py|tests/pull-candidate-images.sh|docker-compose.yml|compose.host.yml|compose.hmm.yml|compose.logic.yml|quadlet/lan/*)
                     addons=true ;;
-                  src/log-collector/*|dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
+                  src/uds-pty-bridge/*|src/bmcond-probe/*|tests/dual-clients.pl|src/log-collector/*|dockerfiles/openccu-lite/*|vendor/occulited|vendor/occulited/*|vendor/openccu-lite|vendor/openccu-lite/*|vendor/pivccu|vendor/pivccu/*|vendor/hmcfgusb|vendor/hmcfgusb/*|vendor/bmcond|vendor/bmcond/*)
                     lite=true ;;
                   dockerfiles/openccu-loom/*|vendor/openccu-loom|vendor/openccu-loom/*)
                     loom=true ;;

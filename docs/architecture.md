@@ -9,6 +9,7 @@ Instead of booting `/sbin/init` inside a single rootful `--privileged` container
 | Container | Network | Memory Cap | Role |
 | --- | --- | --- | --- |
 | `openccu-radio-init` | `host` | `128M` | Applies staged `.sbk` restores/imports or factory resets, then runs `occulited radio run` to probe hardware and render daemon configs |
+| `openccu-bmcond` *(optional)* | `host` | `128M` | Driverless dual-radio backend serving native Unix sockets to `rfd` and `hmipserver` via private PTY bridges |
 | `openccu-multimacd` | `none` | `128M` | Kernel-driver UART multiplexer bridging `/dev/raw-uart*` via `/dev/eq3loop` into `/dev/mmd_hmip` and `/dev/mmd_bidcos` |
 | `openccu-rfd` | private or host | `128M` | Classic Homematic (`BidCoS-RF`) daemon (`127.0.0.1:32001`) |
 | `openccu-hmipserver` | private or host | `768M` | Java server running `HMIPServer.jar` (`HmIP-RF`, `HmIP-Wired`, `VirtualDevices` on `127.0.0.1:32010` & `39292`) or `HMServer.jar` (`VirtualDevices` only) |
@@ -45,8 +46,10 @@ Logic keeps its program and variable data in its own persistent volume.
 
 ## Dynamic Startup & Hardware Planning
 
-1. `openccu-radio-init` prepares the shared runtime directories. Compose keeps the planner alive to hold the shared tmpfs mounts. Quadlet uses a oneshot.
-2. The planner runs `occulited radio run`, writing `/run/occulite/radio/{plan.json,modules.json,<daemon>.env,<daemon>.enabled}`, `/var/etc/*.conf`, and `/usr/local/etc/config/InterfacesList.xml`.
+In dual mode, `openccu-bmcond` starts first and owns the radio for the lifetime of the stack. It has no dependency on the plan or the Compose readiness marker.
+
+1. `openccu-radio-init` prepares the shared runtime directories. Compose keeps the planner alive to hold the shared tmpfs mounts. Quadlet uses a oneshot except in dual mode.
+2. With `BMCOND_DUAL=1`, it probes both sockets and sets `RADIO_BACKEND=external`. An accepted module supplies `RADIO_EXTERNAL_IDENTITY_FILE`. Otherwise the planner publishes a [degraded plan](radio-modules.md#startup-without-a-radio) and keeps retrying. In all modes it then runs `occulited radio run`, writing `/run/occulite/radio/{plan.json,modules.json,<daemon>.env,<daemon>.enabled}`, `/var/etc/*.conf`, and `/usr/local/etc/config/InterfacesList.xml`.
 3. Only planned radio daemons marked `.enabled` start:
    - **Quadlets:** `ConditionPathExists=%t/openccu-lite/run/radio/<daemon>.enabled` skips unused units cleanly.
    - **Compose:** `radio-init` writes `/run/occulite/compose-ready` once planning succeeds; consumers wait for it so unordered Docker restarts stay safe, and disabled services idle as healthy.
@@ -61,7 +64,7 @@ published Compose images for unchanged components. Integration must pass
 before the core, Logic, or Manager candidate can be promoted. The
 `integration-only` workflow option tests the published stack without a build.
 
-CI verifies Quadlet and Compose parity across default and HmIP-only `bmcond` setups (each with and without the private LAN pod). Run locally without hardware:
+CI verifies Quadlet and Compose parity across default, HmIP-only `bmcond`, and dual `bmcond` setups (each with and without the private LAN pod). Run locally without hardware:
 
 ```sh
 export PODMAN=$(awk '/^  PODMAN:/ {print $2}' .github/workflows/check.yml)
@@ -85,4 +88,4 @@ ENGINE=docker python3 tests/test_deployment.py   # or ENGINE=podman
 | --- | --- | --- | --- | --- |
 | `~/data` | `${OPENCCU_DATA_DIR:-./data}` | `/usr/local` | Disk | Pairings, keys, `occulited.json`, `meta.json`, `users.json`, `rfd.conf`, `crRFD/`, `groups.gson` |
 | `%t/openccu-lite/run` | `openccu-run` | `/run/occulite` | `tmpfs` | Radio plan (`radio/`), session mirrors (`sessions/`), runtime state |
-| `%t/openccu-lite/var` | `openccu-var` | `/var` | `tmpfs` | Rendered `/var/etc/*.conf`, `/var/hm_mode`, `/var/status/*`, `.handlers` |
+| `%t/openccu-lite/var` | `openccu-var` | `/var` | `tmpfs` | Rendered `/var/etc/*.conf`, `/var/hm_mode`, `/var/status/*`, `.handlers`, `/var/bmcond` |

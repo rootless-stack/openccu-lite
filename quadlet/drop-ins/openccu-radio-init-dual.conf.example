@@ -1,0 +1,19 @@
+[Unit]
+Wants=openccu-bmcond.service
+After=openccu-bmcond.service
+
+[Container]
+AddDevice=
+Environment=BMCOND_DUAL=1
+Environment=RADIO_EXTERNAL_LABEL=bmcond
+HealthCmd=["test", "-e", "/tmp/radio/ready"]
+HealthStartupCmd=["test", "-e", "/tmp/radio/ready"]
+HealthStartupInterval=2s
+HealthStartupSuccess=1
+HealthStartupRetries=0
+HealthOnFailure=kill
+Notify=healthy
+
+[Service]
+Type=notify
+RemainAfterExit=no
