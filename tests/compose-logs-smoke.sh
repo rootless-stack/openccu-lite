@@ -20,8 +20,19 @@ docker compose -p "$project" -f docker-compose.yml config --format json |
             .volumes |= map(select(.source == "openccu-logs")) |
             .tmpfs = ["/usr/local:mode=1777","/run/occulite:mode=1777","/var:mode=1777","/tmp:mode=1777"]
         ) |
-        .services.rfd.command = ["sh","-c","echo radio-ready >&2; exec sleep infinity"]
+        .services.rfd.command = ["sh", "-c", "
+            while :; do
+                if test -f /tmp/restarted; then
+                    echo radio-restarted >&2
+                else
+                    echo radio-ready >&2
+                fi
+                sleep 1
+            done
+        "]
     ' >"$config"
+# Async forwarding can lose events while the collector is down. Keep emitting
+# until delivery resumes, with a distinct marker for the second startup.
 compose up -d rfd occulited
 api() {
     compose exec -T occulited curl -fsS -m 5 -b /tmp/cookie "$@"
@@ -37,18 +48,22 @@ compose up -d log-collector
 wait_for_log() {
     for _ in $(seq 1 20); do
         if api "$url/system/v1/log?unit=openccu-rfd" |
-            jq -e --argjson count "$1" '.source == "files" and ([.lines[] | select(.message == "radio-ready")] | length) >= $count' >/dev/null; then
+            jq -e --arg marker "$1" '.source == "files" and any(.lines[]; .unit == "openccu-rfd" and .message == $marker)' >/dev/null; then
             return
         fi
         sleep 1
     done
-    compose logs log-collector
+    compose logs log-collector rfd
     api "$url/system/v1/log"
     exit 1
 }
-wait_for_log 1
+wait_for_log radio-ready
 compose restart -t 1 log-collector
 compose restart -t 1 rfd
-wait_for_log 2
-api "$url/system/v1/log/download?format=json&unit=openccu-rfd" | jq -se 'length >= 2' >/dev/null
+compose exec -T rfd touch /tmp/restarted
+wait_for_log radio-restarted
+api "$url/system/v1/log/download?format=json&unit=openccu-rfd" | jq -se '
+    all(.[]; .unit == "openccu-rfd") and
+    any(.[]; .message == "radio-ready") and any(.[]; .message == "radio-restarted")
+' >/dev/null
 compose logs rfd | grep -q radio-ready
