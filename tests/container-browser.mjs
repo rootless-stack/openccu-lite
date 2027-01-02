@@ -43,12 +43,16 @@ try {
     await page.waitForURL('**/system/updates');
     await menu.waitFor({state: 'hidden'});
 
-    await page.goto(origin + '/addons');
-    await page.waitForURL('**/system/interfaces');
+    await page.locator('.ol-addonsbtn').click();
+    await page.getByRole('menuitem', {name: 'Manage addons'}).click();
+    await page.waitForURL('**/addons');
+    const notice = page.getByText('For now, you need to install addons manually on the host.', {exact: true});
+    await notice.waitFor();
+    await page.reload();
+    await notice.waitFor();
     await page.locator('.ol-addonsbtn').click();
     const manager = page.getByRole('menuitem', {name: /Homematic Manager/});
     await manager.waitFor();
-    assert.equal(await page.getByRole('menuitem', {name: 'Manage addons'}).count(), 0);
     const connected = page.waitForEvent('websocket', {
         predicate: socket => new URL(socket.url()).pathname === '/addons/hmm/api',
     }).then(async socket => {

@@ -819,12 +819,11 @@ index e0b8555..a795a5b 100644
      import {answerThemeRequests} from './lib/theme.svelte';
      import {onMount} from 'svelte';
      import {readAddons} from './lib/addoncards';
-@@ -156,9 +156,14 @@
+@@ -156,9 +156,13 @@
      const keepPages = $derived(auth.loaded && auth.authenticated && !gated && !(auth.mustChangePassword && !onPage(router.path, '/account')));
      // the page the route shows: '' for the login, the welcome page and the addon frames; any other
      // path is Status, as before
-+    const unavailable = $derived(!available(systemPageAt(router.path)?.id ?? '') ||
-+        (router.path === '/addons' && !available('addon-management')));
++    const unavailable = $derived(!available(systemPageAt(router.path)?.id ?? ''));
 +    $effect(() => {
 +        if (keepPages && unavailable) untrack(() => replace('/system/interfaces'));
 +    });
@@ -835,7 +834,7 @@ index e0b8555..a795a5b 100644
          return KEPT.find((e) => e.match(p))?.key ?? 'status';
      });
      let visited = $state<string[]>([]);
-@@ -726,7 +731,7 @@
+@@ -726,7 +730,7 @@
              <a class="ol-iconlink" class:active={isActive('/account')} class:ol-authoff={auth.authOff} href="/account" use:link title={auth.authOff ? t('Login is off — anonymous administrator') : `${t('Account')}: ${auth.user}`} aria-label={t('Account')}><Icon name="user" size={18} /></a>
              <a class="ol-iconlink" class:active={isActive('/settings')} href="/settings" use:link title={t('Settings')} aria-label={t('Settings')}><Icon name="settings" size={18} /></a>
              <!-- task 60: reboot, halt, recovery - at the far right, for an administrator only -->
@@ -844,6 +843,31 @@ index e0b8555..a795a5b 100644
          {/if}
      </header>
      {#if inRecovery.active}
+@@ -785,7 +789,12 @@
+             {#each KEPT as p (p.key)}
+                 {#if visited.includes(p.key)}
+                     <div class="ol-keptpage" data-page={p.key} hidden={p.key !== activeKey}>
+-                        <KeptPage life={lifeOf(p.key)} page={p.component} />
++                        {#if p.key === 'addons' && !available('addon-management')}
++                            <h1>{t('Manage addons')}</h1>
++                            <p class="ol-notice">{t('For now, you need to install addons manually on the host.')}</p>
++                        {:else}
++                            <KeptPage life={lifeOf(p.key)} page={p.component} />
++                        {/if}
+                     </div>
+                 {/if}
+             {/each}
+diff --git a/ui/src/lib/i18n.svelte.ts b/ui/src/lib/i18n.svelte.ts
+--- a/ui/src/lib/i18n.svelte.ts
++++ b/ui/src/lib/i18n.svelte.ts
+@@ -4559,6 +4559,7 @@
+     'Disable at boot': {de: 'Beim Start deaktivieren'},
+     'Pin it to the menu in the Addons menu': {de: 'Anheften im Addons-Menü'},
+     'Manage addons': {de: 'Addons verwalten'},
++    'For now, you need to install addons manually on the host.': {de: 'Addons müssen vorerst manuell auf dem Host installiert werden.'},
+     'skipped': {de: 'übersprungen'},
+     'Addons menu': {de: 'Addons-Menü'},
+     'Filter the Addons menu': {de: 'Das Addons-Menü filtern'},
 diff --git a/ui/src/lib/AddonMenu.svelte b/ui/src/lib/AddonMenu.svelte
 index 19af165..66df2cb 100644
 --- a/ui/src/lib/AddonMenu.svelte
@@ -857,27 +881,6 @@ index 19af165..66df2cb 100644
      import {frames, closeAddon} from './frames.svelte';
      import {browserFaviconDeps, resolveFavicon} from './favicon';
      import {imageCandidates, type AddonImages} from './addonimages';
-@@ -66,9 +66,9 @@
- 
-     // the dropdown's footer: administration *of* addons, not addons
-     // task 139: one page - the catalogue and the installed addons together
--    const ADDON_PAGES = [
-+    const addonPages = $derived(available('addon-management') ? [
-         {path: '/addons', label: 'Manage addons'},
--    ];
-+    ] : []);
- 
-     // the preferences are loaded by the shell (App.svelte) since task 193: this menu is part of
-     // the top bar, which the App may hide, and the choices must outlive it
-@@ -242,7 +242,7 @@
-     }
-     const selectedAddon = $derived(rows.find((r) => r.nav !== undefined && r.nav.id === navId));
-     // an addon's settings page is not the management page, even though both are about addons
--    const selectedAddonPage = $derived(addonId !== '' ? undefined : ADDON_PAGES.find((n) => isActive(n.path)));
-+    const selectedAddonPage = $derived(addonId !== '' ? undefined : addonPages.find((n) => isActive(n.path)));
-     // a nav.d page that is no addon, shown in the shell's frame: it has no tab, so the button is active
-     const selectedLink = $derived(navId === '' ? undefined : links.find((e) => e.id === navId));
-     // the open addon has a tab of its own: that tab is active, not the button
 @@ -441,6 +441,7 @@
              <span class="ol-newtab ol-menuclose" aria-hidden="true"></span>
          {/if}
@@ -894,17 +897,6 @@ index 19af165..66df2cb 100644
  {/snippet}
  
  <!-- the pinned addons, tabs of their own in the user's order, before the Addons button (task 131,
-@@ -588,8 +590,8 @@
-                     {/each}
-                 </div>
-             {/if}
--            {#if shownGroup.length + shownRest.length + shownLinks.length > 0}<div class="ol-menusep"></div>{/if}
--            {#each ADDON_PAGES as n (n.path)}
-+            {#if addonPages.length && shownGroup.length + shownRest.length + shownLinks.length > 0}<div class="ol-menusep"></div>{/if}
-+            {#each addonPages as n (n.path)}
-                 <a href={n.path} use:link role="menuitem" class="ol-menuitem ol-menuitem-dotted" class:active={selectedAddonPage?.path === n.path} onclick={() => (open = false)}
-                     >{t(n.label)}{#if addonDot && n.path === '/addons'}<span class="ol-sysdot {addonDot}" role="img" aria-label={addonDot === 'error' ? t('Error') : t('Warning')} data-addon-dot={addonDot}></span>{/if}</a
-                 >
 diff --git a/ui/src/lib/HBRFETH.svelte b/ui/src/lib/HBRFETH.svelte
 index 7da9e0a..ca314c1 100644
 --- a/ui/src/lib/HBRFETH.svelte
